@@ -19,7 +19,7 @@ describe('deploy', () => {
     const { fleet, deps, row } = setup();
     const r = await deploy(project, deps);
     expect(r.url).toBe('https://app-3000.example.test');
-    expect(names(fleet)).toEqual(['start', 'run', 'run', 'run', 'share']);
+    expect(names(fleet)).toEqual(['start', 'run', 'run', 'run', 'run', 'share']);
     const clone = fleet.calls[1][2];
     expect(clone).toContain("'https://github.com/octo/hello-world.git'");
     expect(row()).toMatchObject({ status: 'live', pod_id: 'pod1', url: 'https://app-3000.example.test' });

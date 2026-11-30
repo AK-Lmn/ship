@@ -12,6 +12,12 @@ export const cloneCommand = (owner, repo) => `git clone --depth 1 -- 'https://gi
 export const startupCommand = () => `${PATH_EXPORT}; cd "${DIR}" && (nohup flisk up > /tmp/up.log 2>&1 &)`;
 export const healthCommand = (port) => `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/ || true`;
 
+// Static sites (Jekyll): the pod has no Ruby by default, so it installs it, builds the site with the base path
+// cleared (the site is served from the root, so /agentic-comparison/... links would 404), and serves _site.
+export const siteKindCommand = () => `cd "${DIR}" && if [ -f _config.yml ]; then echo jekyll; else echo none; fi`;
+export const jekyllBuildCommand = () => `cd "${DIR}" && (command -v bundle >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby-full ruby-bundler build-essential zlib1g-dev)) && bundle install && bundle exec jekyll build --baseurl ""`;
+export const serveSiteCommand = () => `cd "${DIR}/_site" && (nohup python3 -m http.server ${PORT} --bind 0.0.0.0 > /tmp/http.log 2>&1 &)`;
+
 const healthy = (stdout) => /^[23]\d\d$/.test(String(stdout ?? '').trim());
 const STOPPED = [200, 404, 410];
 // Git and flisk write errors to stderr, so show both streams, newest lines last.
@@ -43,9 +49,21 @@ export async function deploy(project, deps) {
     const clone = await fleet.run(podId, cloneCommand(parsed.owner, parsed.repo), 120);
     if (clone.error || clone.data?.exitCode !== 0) throw fail(`clone failed: ${clone.error || output(clone.data)}`);
 
-    await log('flisk up');
-    const up = await fleet.run(podId, startupCommand());
-    if (up.error || (up.data?.exitCode ?? 0) !== 0) throw fail(`flisk up failed: ${up.error || output(up.data)}`);
+    let startup = startupCommand();
+    const kind = await fleet.run(podId, siteKindCommand());
+    if (String(kind.data?.stdout ?? '').trim() === 'jekyll') {
+      await log('build jekyll site (first run installs ruby, a few minutes)');
+      const built = await fleet.run(podId, jekyllBuildCommand(), 900);
+      if (built.error || built.data?.exitCode !== 0) throw fail(`jekyll build failed: ${built.error || output(built.data)}`);
+      startup = serveSiteCommand();
+      await log('serve _site');
+      const served = await fleet.run(podId, startup);
+      if (served.error || (served.data?.exitCode ?? 0) !== 0) throw fail(`serve failed: ${served.error || output(served.data)}`);
+    } else {
+      await log('flisk up');
+      const up = await fleet.run(podId, startupCommand());
+      if (up.error || (up.data?.exitCode ?? 0) !== 0) throw fail(`flisk up failed: ${up.error || output(up.data)}`);
+    }
 
     await log(`wait for port ${PORT}`);
     let ok = false;
@@ -58,7 +76,7 @@ export async function deploy(project, deps) {
     await log('app answers');
 
     await log('share port');
-    const shared = await fleet.share(podId, PORT, startupCommand());
+    const shared = await fleet.share(podId, PORT, startup);
     if (shared.status === 501) throw fail('this provider cannot give a public link');
     if (shared.error || !shared.data?.url) throw fail(`share failed: ${shared.error || 'no url'}`);
 
