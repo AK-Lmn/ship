@@ -1,0 +1,24 @@
+# ship.flisk.si: deploy one GitHub repo to a public URL on a Fleet pod.
+name = "flisk-ship"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+
+# A custom domain, so Cloudflare creates the DNS record itself.
+routes = [{ pattern = "ship.flisk.si", custom_domain = true }]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[vars]
+FLEET_URL = "https://fleet.flisk.si"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "flisk-ship"
+database_id = "REPLACE_WITH_D1_ID"
+
+# Secrets (never committed), set with `bunx wrangler@4 secret put <NAME>`:
+#   FLEET_SERVICE_SECRET  same value as the matching service secret on fleet (32+ characters)
+# Local development only (.dev.vars, never a deployed var):
+#   DEV_LOGIN             the GitHub login fleet acts for until sign-in lands (phase 2)

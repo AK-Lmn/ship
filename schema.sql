@@ -1,0 +1,21 @@
+-- Idempotent: re-run with `bunx wrangler@4 d1 execute flisk-ship --remote --file schema.sql`.
+
+-- A GitHub repo someone wants online. owner/repo are validated before they are stored.
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- One attempt to put a project online. status: queued, running, live, failed. log is plain text, one line per step.
+CREATE TABLE IF NOT EXISTS deployments (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  pod_id TEXT,
+  status TEXT NOT NULL,
+  url TEXT,
+  log TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deployments_project ON deployments(project_id, created_at);
