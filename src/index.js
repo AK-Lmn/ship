@@ -1,5 +1,3 @@
-import { deploy } from './deploy.js';
-import { fleetClient } from './fleet.js';
 import { parseRepo } from './validate.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -34,10 +32,9 @@ export async function handle(request, env, opts = {}) {
     if (!project) return json({ error: 'not found' }, 404);
     const deploymentId = newId();
     await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, new Date().toISOString()).run();
-    const fleet = opts.fleet || fleetClient(env, login, opts.fetchImpl);
-    const work = deploy(project, { db: env.DB, fleet, deploymentId, ...(opts.deploy || {}) }).catch(() => {}); // the error is already in the row
-    if (opts.waitUntil) opts.waitUntil(work);
-    else await work;
+    const payload = { project, deploymentId, login };
+    if (opts.startJob) await opts.startJob(payload);
+    else await env.DEPLOY_JOB.get(env.DEPLOY_JOB.idFromName(deploymentId)).fetch('https://job/start', { method: 'POST', body: JSON.stringify(payload) });
     return json({ id: deploymentId }, 202);
   }
 
@@ -53,7 +50,7 @@ export async function handle(request, env, opts = {}) {
 }
 
 export default {
-  fetch: (request, env, ctx) => handle(request, env, { waitUntil: (p) => ctx.waitUntil(p) }),
+  fetch: (request, env) => handle(request, env),
 };
 
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

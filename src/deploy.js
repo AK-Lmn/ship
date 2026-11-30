@@ -13,6 +13,9 @@ export const startupCommand = () => `${PATH_EXPORT}; cd "${DIR}" && (nohup flisk
 export const healthCommand = (port) => `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/ || true`;
 
 const healthy = (stdout) => /^[23]\d\d$/.test(String(stdout ?? '').trim());
+const STOPPED = [200, 404, 410];
+// Git and flisk write errors to stderr, so show both streams, newest lines last.
+const output = (data) => [data?.stderr, data?.stdout].map((s) => String(s ?? '').trim()).filter(Boolean).join('\n').slice(-300);
 
 export async function deploy(project, deps) {
   const { db, fleet, deploymentId, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40 } = deps;
@@ -38,11 +41,11 @@ export async function deploy(project, deps) {
 
     await log(`clone ${parsed.owner}/${parsed.repo}`);
     const clone = await fleet.run(podId, cloneCommand(parsed.owner, parsed.repo), 120);
-    if (clone.error || clone.data?.exitCode !== 0) throw fail(`clone failed: ${clone.error || String(clone.data?.stdout ?? '').slice(-200)}`);
+    if (clone.error || clone.data?.exitCode !== 0) throw fail(`clone failed: ${clone.error || output(clone.data)}`);
 
     await log('flisk up');
     const up = await fleet.run(podId, startupCommand());
-    if (up.error || (up.data?.exitCode ?? 0) !== 0) throw fail(`flisk up failed: ${up.error || String(up.data?.stdout ?? '').slice(-200)}`);
+    if (up.error || (up.data?.exitCode ?? 0) !== 0) throw fail(`flisk up failed: ${up.error || output(up.data)}`);
 
     await log(`wait for port ${PORT}`);
     let ok = false;
@@ -65,8 +68,10 @@ export async function deploy(project, deps) {
   } catch (e) {
     const msg = e?.message || String(e);
     if (podId) {
-      const s = await fleet.stop(podId).catch(() => ({ status: 0 }));
-      await log(`stop pod ${podId}: ${[200, 404, 410].includes(s.status) ? 'stopped' : `fleet answered ${s.status}`}`).catch(() => {});
+      // Try twice: a pod left running keeps billing.
+      let s = { status: 0 };
+      for (let i = 0; i < 2 && !STOPPED.includes(s.status); i++) s = await fleet.stop(podId).catch(() => ({ status: 0 }));
+      await log(`stop pod ${podId}: ${STOPPED.includes(s.status) ? 'stopped' : `fleet answered ${s.status}`}`).catch(() => {});
     }
     await set({ status: 'failed' }).catch(() => {});
     await log(`error: ${msg}`).catch(() => {});

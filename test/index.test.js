@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { handle } from '../src/index.js';
+import { deploy } from '../src/deploy.js';
 import { parseRepo } from '../src/validate.js';
 import { fakeD1 } from './d1.js';
 import { fakeFleet } from './fleet-fake.js';
@@ -19,7 +20,9 @@ describe('routes', () => {
     const p = await handle(req('/api/projects', { repo: 'octo/hello' }), env, {});
     expect(p.status).toBe(201);
     const { id } = await p.json();
-    const d = await handle(req(`/api/projects/${id}/deploy`, {}), env, { fleet, deploy: fast });
+    // Run the job inline here; in production it runs in the DeployJob Durable Object.
+    const startJob = ({ project, deploymentId }) => deploy(project, { db: env.DB, fleet, deploymentId, ...fast });
+    const d = await handle(req(`/api/projects/${id}/deploy`, {}), env, { startJob });
     expect(d.status).toBe(202);
     const dep = await (await handle(req(`/api/deployments/${(await d.json()).id}`), env, {})).json();
     expect(dep).toMatchObject({ status: 'live', url: 'https://app-3000.example.test' });

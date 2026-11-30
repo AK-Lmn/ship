@@ -13,6 +13,15 @@ head_sampling_rate = 1
 [vars]
 FLEET_URL = "https://fleet.flisk.si"
 
+[[durable_objects.bindings]]
+name = "DEPLOY_JOB"
+class_name = "DeployJob"
+
+# Free plan: Durable Objects with SQLite storage are included.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DeployJob"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "flisk-ship"
