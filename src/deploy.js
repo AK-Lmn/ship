@@ -15,7 +15,7 @@ export const healthCommand = (port) => `curl -s -o /dev/null -w '%{http_code}' h
 // Static sites (Jekyll): the pod has no Ruby by default, so it installs it, builds the site with the base path
 // cleared (the site is served from the root, so /agentic-comparison/... links would 404), and serves _site.
 export const siteKindCommand = () => `cd "${DIR}" && if [ -f _config.yml ]; then echo jekyll; else echo none; fi`;
-export const jekyllBuildCommand = () => `cd "${DIR}" && (command -v bundle >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby-full ruby-bundler build-essential zlib1g-dev)) && bundle install && bundle exec jekyll build --baseurl ""`;
+export const jekyllBuildCommand = () => `cd "${DIR}" && (command -v bundle >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby-full ruby-bundler build-essential zlib1g-dev)) && bundle config set --local path vendor/bundle && bundle install && bundle exec jekyll build --baseurl ""`;
 export const serveSiteCommand = () => `cd "${DIR}/_site" && (nohup python3 -m http.server ${PORT} --bind 0.0.0.0 > /tmp/http.log 2>&1 &)`;
 
 const healthy = (stdout) => /^[23]\d\d$/.test(String(stdout ?? '').trim());
