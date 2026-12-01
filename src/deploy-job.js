@@ -3,6 +3,7 @@
 // An alarm checks 15 minutes later: if the deploy is still open, the pod is stopped and the row marked failed.
 import { deploy } from './deploy.js';
 import { fleetClient } from './fleet.js';
+import { loadSecrets } from './secrets.js';
 
 const CHECK_AFTER_MS = 15 * 60 * 1000;
 
@@ -22,7 +23,9 @@ export class DeployJob {
 
   async run(project, deploymentId, login) {
     try {
-      await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId });
+      // Opened here, inside the job, so secret values never sit in the job's stored payload.
+      const secrets = this.env.SECRETS_KEY ? await loadSecrets(this.env, project.id) : {};
+      await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId, secrets });
     } catch {
       // deploy() already wrote the error into the deployment row
     }
