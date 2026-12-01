@@ -4,6 +4,7 @@
 import { deploy } from './deploy.js';
 import { fleetClient } from './fleet.js';
 import { loadSecrets } from './secrets.js';
+import { uploadToken } from './static-site.js';
 
 const CHECK_AFTER_MS = 15 * 60 * 1000;
 
@@ -25,7 +26,8 @@ export class DeployJob {
     try {
       // Opened here, inside the job, so secret values never sit in the job's stored payload.
       const secrets = this.env.SECRETS_KEY ? await loadSecrets(this.env, project.id) : {};
-      await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId, secrets });
+      const upload = this.env.SESSION_SECRET ? { origin: this.env.PUBLIC_ORIGIN || 'https://ship.flisk.si', token: await uploadToken(this.env, deploymentId) } : null;
+      await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId, secrets, upload });
     } catch {
       // deploy() already wrote the error into the deployment row
     }

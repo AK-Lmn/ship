@@ -3,6 +3,8 @@
 import { parseRepo } from './validate.js';
 import { linkCheckCommand } from './link-check.js';
 import { envFile } from './secrets.js';
+import { domainOf } from './domain.js';
+import { uploadScript } from './static-site.js';
 
 export const PORT = 3000;
 const DIR = '$HOME/app';
@@ -24,12 +26,16 @@ export const siteKindCommand = () => `cd "${DIR}" && if [ -f _config.yml ]; then
 export const jekyllBuildCommand = () => `cd "${DIR}" && (command -v bundle >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby-full ruby-bundler build-essential zlib1g-dev)) && bundle config set --local path vendor/bundle && bundle install && bundle exec jekyll build --baseurl ""`;
 // Fleet answers one call in under about 100 seconds (Cloudflare cuts longer ones, HTTP 524), and a first build is slower.
 // So the build runs in the background on the pod, and short calls poll it. The script goes in as base64, so quoting cannot break it.
-export const startBuildCommand = () => {
-  const b64 = btoa(`${jekyllBuildCommand()}\n`);
-  return `rm -f /tmp/build.exit; echo ${b64} | base64 -d > /tmp/build.sh && (nohup sh -c 'sh /tmp/build.sh > /tmp/build.log 2>&1; echo $? > /tmp/build.exit' > /dev/null 2>&1 &)`;
+const bgStart = (name, script) => {
+  const b64 = btoa(`${script}\n`);
+  return `rm -f /tmp/${name}.exit; echo ${b64} | base64 -d > /tmp/${name}.sh && (nohup sh -c 'sh /tmp/${name}.sh > /tmp/${name}.log 2>&1; echo $? > /tmp/${name}.exit' > /dev/null 2>&1 &)`;
 };
-// Prints DONE:<exit code> when the build has finished, RUNNING while it has not, then the end of its log.
-export const buildStatusCommand = () => `if [ -f /tmp/build.exit ]; then echo DONE:$(cat /tmp/build.exit); else echo RUNNING; fi; tail -c 300 /tmp/build.log 2>/dev/null`;
+// Prints DONE:<exit code> when the job has finished, RUNNING while it has not, then the end of its log.
+const bgStatus = (name) => `if [ -f /tmp/${name}.exit ]; then echo DONE:$(cat /tmp/${name}.exit); else echo RUNNING; fi; tail -c 300 /tmp/${name}.log 2>/dev/null`;
+export const startBuildCommand = () => bgStart('build', jekyllBuildCommand());
+export const buildStatusCommand = () => bgStatus('build');
+export const startUploadCommand = (up) => bgStart('upload', uploadScript({ ...up, dir: `${DIR}/_site` }));
+export const uploadStatusCommand = () => bgStatus('upload');
 export const serveSiteCommand = () => `cd "${DIR}/_site" && (nohup python3 -m http.server ${PORT} --bind 0.0.0.0 > /tmp/http.log 2>&1 &)`;
 
 const healthy = (stdout) => /^[23]\d\d$/.test(String(stdout ?? '').trim());
@@ -38,7 +44,7 @@ const STOPPED = [200, 404, 410];
 const output = (data) => [data?.stderr, data?.stdout].map((s) => String(s ?? '').trim()).filter(Boolean).join('\n').slice(-300);
 
 export async function deploy(project, deps) {
-  const { db, fleet, deploymentId, secrets = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40, buildPollMs = 6000, buildPolls = 150 } = deps;
+  const { db, fleet, deploymentId, secrets = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40, buildPollMs = 6000, buildPolls = 150, uploadPolls = 100, upload = null } = deps;
   let podId = null;
   const log = async (line) => db.prepare(`UPDATE deployments SET log = log || ? WHERE id = ?`).bind(`${line}\n`, deploymentId).run();
   const set = async (fields) => {
@@ -46,6 +52,16 @@ export async function deploy(project, deps) {
     await db.prepare(`UPDATE deployments SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map((k) => fields[k]), deploymentId).run();
   };
   const fail = (msg) => Object.assign(new Error(msg), { step: true });
+  // A background job on the pod: poll its status command until it prints DONE:<code>.
+  const waitFor = async (statusCmd, polls) => {
+    for (let i = 0; i < polls; i++) {
+      await sleep(buildPollMs);
+      const st = await fleet.run(podId, statusCmd);
+      const m = /^DONE:(\d+)/m.exec(String(st.data?.stdout ?? ''));
+      if (m) return { code: Number(m[1]), tail: String(st.data?.stdout ?? '').replace(/^DONE:\d+\n?/, '').trim() };
+    }
+    return null;
+  };
 
   try {
     const parsed = parseRepo(`${project.owner}/${project.repo}`);
@@ -77,20 +93,32 @@ export async function deploy(project, deps) {
       await log('build jekyll site (first run installs ruby, a few minutes)');
       const began = await fleet.run(podId, startBuildCommand());
       if (began.error || (began.data?.exitCode ?? 0) !== 0) throw fail(`jekyll build failed to start: ${began.error || output(began.data)}`);
-      let finished = null;
-      for (let i = 0; i < buildPolls && !finished; i++) {
-        await sleep(buildPollMs);
-        const st = await fleet.run(podId, buildStatusCommand());
-        const m = /^DONE:(\d+)/m.exec(String(st.data?.stdout ?? ''));
-        if (m) finished = { code: Number(m[1]), tail: String(st.data?.stdout ?? '').replace(/^DONE:\d+\n?/, '').trim() };
-      }
+      const finished = await waitFor(buildStatusCommand(), buildPolls);
       if (!finished) throw fail('jekyll build did not finish in time');
       if (finished.code !== 0) throw fail(`jekyll build failed: ${finished.tail}`);
-      startup = serveSiteCommand();
       // Report only: a missing file is shown in the log, the site still goes live.
       const links = await fleet.run(podId, linkCheckCommand(`${DIR}/_site`));
       const missing = String(links.data?.stdout ?? '').trim();
       await log(missing ? `links to missing files (visitors see 404):\n${missing}` : 'every local link has a file');
+      if (upload && project.slug) {
+        // Permanent: the files go to ship (D1) and ship serves them, so the site needs no pod and does not expire.
+        await log('upload site to ship (kept there, no pod needed)');
+        const began2 = await fleet.run(podId, startUploadCommand({ origin: upload.origin, deploymentId, token: upload.token }));
+        if (began2.error || (began2.data?.exitCode ?? 0) !== 0) throw fail(`upload failed to start: ${began2.error || output(began2.data)}`);
+        const sent = await waitFor(uploadStatusCommand(), uploadPolls);
+        if (!sent) throw fail('upload did not finish in time');
+        if (sent.code !== 0) throw fail(`upload failed: ${sent.tail}`);
+        if (sent.tail) await log(sent.tail);
+        const domain = domainOf(project.slug);
+        await set({ status: 'live', url: domain });
+        await log(`live at ${domain}`);
+        let s2 = { status: 0 };
+        for (let i = 0; i < 2 && !STOPPED.includes(s2.status); i++) s2 = await fleet.stop(podId).catch(() => ({ status: 0 }));
+        await log(`stop pod ${podId}: ${STOPPED.includes(s2.status) ? 'stopped' : `fleet answered ${s2.status}`}`);
+        podId = null;
+        return { url: domain, podId: null };
+      }
+      startup = serveSiteCommand();
       await log('serve _site');
       const served = await fleet.run(podId, startup);
       if (served.error || (served.data?.exitCode ?? 0) !== 0) throw fail(`serve failed: ${served.error || output(served.data)}`);

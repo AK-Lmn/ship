@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS deployments (
   status TEXT NOT NULL,
   url TEXT,
   log TEXT NOT NULL DEFAULT '',
+  static INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deployments_project ON deployments(project_id, created_at);
@@ -33,4 +34,14 @@ CREATE TABLE IF NOT EXISTS project_secrets (
   value_enc TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (project_id, name)
+);
+
+-- The built files of a static site (Jekyll _site). Served by ship itself, so the site outlives its pod.
+CREATE TABLE IF NOT EXISTS site_files (
+  deployment_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (deployment_id, path)
 );
