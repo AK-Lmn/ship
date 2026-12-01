@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS projects (
   owner TEXT NOT NULL,
   repo TEXT NOT NULL,
   user_login TEXT NOT NULL DEFAULT '',
+  slug TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -21,3 +22,5 @@ CREATE TABLE IF NOT EXISTS deployments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS deployments_project ON deployments(project_id, created_at);
+
+CREATE INDEX IF NOT EXISTS projects_slug ON projects(slug);
