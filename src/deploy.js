@@ -100,6 +100,7 @@ export async function deploy(project, deps) {
       const links = await fleet.run(podId, linkCheckCommand(`${DIR}/_site`));
       const missing = String(links.data?.stdout ?? '').trim();
       await log(missing ? `links to missing files (visitors see 404):\n${missing}` : 'every local link has a file');
+      if (!upload || !project.slug) await log(`kept on a pod, not stored on ship: ${!upload ? 'upload is not set up on this copy of ship' : 'this project has no site name yet'}`);
       if (upload && project.slug) {
         // Permanent: the files go to ship (D1) and ship serves them, so the site needs no pod and does not expire.
         await log('upload site to ship (kept there, no pod needed)');
