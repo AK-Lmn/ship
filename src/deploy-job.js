@@ -3,7 +3,6 @@
 // An alarm checks 15 minutes later: if the deploy is still open, the pod is stopped and the row marked failed.
 import { deploy } from './deploy.js';
 import { fleetClient } from './fleet.js';
-import { loadSecrets } from './secrets.js';
 
 const CHECK_AFTER_MS = 15 * 60 * 1000;
 
@@ -14,17 +13,16 @@ export class DeployJob {
   }
 
   async fetch(request) {
-    const { project, deploymentId, login } = await request.json();
+    const { project, deploymentId, login, secrets = {} } = await request.json();
+    // Secrets stay in memory for this run only; the stored job (read by the alarm) never holds them.
     await this.state.storage.put('job', { project, deploymentId, login });
     await this.state.storage.setAlarm(Date.now() + CHECK_AFTER_MS);
-    this.state.waitUntil(this.run(project, deploymentId, login));
+    this.state.waitUntil(this.run(project, deploymentId, login, secrets));
     return new Response(null, { status: 202 });
   }
 
-  async run(project, deploymentId, login) {
+  async run(project, deploymentId, login, secrets) {
     try {
-      // Opened here, inside the job, so secret values never sit in the job's stored payload.
-      const secrets = this.env.SECRETS_KEY ? await loadSecrets(this.env, project.id) : {};
       await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId, secrets });
     } catch {
       // deploy() already wrote the error into the deployment row

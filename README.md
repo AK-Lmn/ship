@@ -17,11 +17,8 @@ Phase 1 only: no sign-in yet (fleet acts for `DEV_LOGIN`, local only), no cleanu
 
 ## App secrets
 
-An app that needs an API key or an auth secret gets it from the project's secrets, not from the repo.
+An app that needs an API key or an auth secret gets it with the deploy, not from the repo.
 
-- `PUT /api/projects/<id>/secrets` with `{"NAME": "value", "OLD": null}` sets or removes values (owner only).
-- `GET /api/projects/<id>/secrets` lists the names. Values are never sent back.
+`POST /api/projects/<id>/deploy` with `{"secrets": {"NAME": "value"}}` (optional, owner only).
 
-Values are sealed with AES-GCM under the `SECRETS_KEY` Worker secret before they are stored in D1. At deploy the job opens them, writes `$HOME/.ship.env` on the pod (mode 600), and the startup command loads that file before `flisk up`, so the values are in the app's environment after every wake-up too. The deployment log shows names only.
-
-Setup, once: `bunx wrangler@4 secret put SECRETS_KEY` (32+ random characters) and `bunx wrangler@4 d1 execute flisk-ship --remote --file migrations/0004_project_secrets.sql`.
+Ship never stores the values: not in D1, not in the deploy job's storage. The job writes them to `$HOME/.ship.env` on the new pod (mode 600, sent as base64 so no value can break the command) and drops them. The startup command loads that file before `flisk up`, so the values are back after every wake-up. The deployment log shows names only. A deploy to a new pod needs the values again.
