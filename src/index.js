@@ -3,6 +3,7 @@ import { domainOf, proxyToPod, slugFor, slugOfHost } from './domain.js';
 import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
+import { checkSecrets, saveSecrets, secretNames } from './secrets.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const page = (html, status = 200) => new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -81,6 +82,24 @@ export async function handle(request, env, opts = {}) {
     if (opts.startJob) await opts.startJob(payload);
     else await env.DEPLOY_JOB.get(env.DEPLOY_JOB.idFromName(deploymentId)).fetch('https://job/start', { method: 'POST', body: JSON.stringify(payload) });
     return json({ id: deploymentId }, 202);
+  }
+
+  // App secrets: set with PUT {NAME: value | null}; GET lists names only. Values are never sent back.
+  m = /^\/api\/projects\/([^/]+)\/secrets$/.exec(path);
+  if (m && (method === 'GET' || method === 'PUT')) {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
+    if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
+    const project = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
+    if (!project) return json({ error: 'not found' }, 404);
+    if (method === 'PUT') {
+      if (!env.SECRETS_KEY) return json({ error: 'secrets are not set up on this copy of Ship yet' }, 503);
+      const body = await request.json().catch(() => null);
+      const bad = checkSecrets(body);
+      if (bad) return json({ error: bad }, 400);
+      await saveSecrets(env, project.id, body);
+    }
+    return json({ secrets: await secretNames(env.DB, project.id) });
   }
 
   m = /^\/api\/deployments\/([^/]+)$/.exec(path);

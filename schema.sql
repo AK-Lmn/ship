@@ -24,3 +24,13 @@ CREATE TABLE IF NOT EXISTS deployments (
 CREATE INDEX IF NOT EXISTS deployments_project ON deployments(project_id, created_at);
 
 CREATE INDEX IF NOT EXISTS projects_slug ON projects(slug);
+
+-- Environment values a project's app needs (API keys, auth secrets). value_enc is AES-GCM sealed under the
+-- SECRETS_KEY Worker secret (src/secrets.js); only names are ever shown back.
+CREATE TABLE IF NOT EXISTS project_secrets (
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value_enc TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, name)
+);

@@ -2,6 +2,7 @@
 // Every step lands in the deployment row. On any failure the pod is stopped and the error is recorded.
 import { parseRepo } from './validate.js';
 import { linkCheckCommand } from './link-check.js';
+import { envFile } from './secrets.js';
 
 export const PORT = 3000;
 const DIR = '$HOME/app';
@@ -9,8 +10,12 @@ const PATH_EXPORT = 'export PATH=$HOME/.local/bin:$HOME/.bun/bin:$PATH';
 
 // Re-validated here, so no caller can reach the shell with an unchecked name. The single quotes cannot be closed by a valid name.
 export const cloneCommand = (owner, repo) => `git clone --depth 1 -- 'https://github.com/${owner}/${repo}.git' "${DIR}"`;
-// Also what the pod runs again when it wakes up.
-export const startupCommand = () => `${PATH_EXPORT}; cd "${DIR}" && (nohup flisk up > /tmp/up.log 2>&1 &)`;
+// App secrets live in this file on the pod (mode 600), not in the startup command, which fleet keeps.
+export const ENV_FILE = '$HOME/.ship.env';
+// Also what the pod runs again when it wakes up. The env file is read first when it exists, so secrets survive a wake-up.
+export const startupCommand = () => `${PATH_EXPORT}; if [ -f "${ENV_FILE}" ]; then set -a; . "${ENV_FILE}"; set +a; fi; cd "${DIR}" && (nohup flisk up > /tmp/up.log 2>&1 &)`;
+// Written as base64, so no value can break out of the command.
+export const writeEnvCommand = (secrets) => `umask 077; echo ${btoa(unescape(encodeURIComponent(envFile(secrets))))} | base64 -d > "${ENV_FILE}"`;
 export const healthCommand = (port) => `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${port}/ || true`;
 
 // Static sites (Jekyll): the pod has no Ruby by default, so it installs it, builds the site with the base path
@@ -33,7 +38,7 @@ const STOPPED = [200, 404, 410];
 const output = (data) => [data?.stderr, data?.stdout].map((s) => String(s ?? '').trim()).filter(Boolean).join('\n').slice(-300);
 
 export async function deploy(project, deps) {
-  const { db, fleet, deploymentId, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40, buildPollMs = 6000, buildPolls = 150 } = deps;
+  const { db, fleet, deploymentId, secrets = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40, buildPollMs = 6000, buildPolls = 150 } = deps;
   let podId = null;
   const log = async (line) => db.prepare(`UPDATE deployments SET log = log || ? WHERE id = ?`).bind(`${line}\n`, deploymentId).run();
   const set = async (fields) => {
@@ -57,6 +62,14 @@ export async function deploy(project, deps) {
     await log(`clone ${parsed.owner}/${parsed.repo}`);
     const clone = await fleet.run(podId, cloneCommand(parsed.owner, parsed.repo), 120);
     if (clone.error || clone.data?.exitCode !== 0) throw fail(`clone failed: ${clone.error || output(clone.data)}`);
+
+    const names = Object.keys(secrets);
+    if (names.length) {
+      // Names only: values never reach the log.
+      await log(`write app secrets: ${names.sort().join(', ')}`);
+      const wrote = await fleet.run(podId, writeEnvCommand(secrets));
+      if (wrote.error || (wrote.data?.exitCode ?? 0) !== 0) throw fail(`writing app secrets failed: ${wrote.error || 'exit ' + wrote.data?.exitCode}`);
+    }
 
     let startup = startupCommand();
     const kind = await fleet.run(podId, siteKindCommand());
