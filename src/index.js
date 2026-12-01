@@ -1,35 +1,74 @@
 import { parseRepo } from './validate.js';
 import { PAGE } from './page.js';
+import { verifyLoginToken } from './login-token.js';
+import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const page = (html, status = 200) => new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const ID = /^[0-9a-f]{16}$/;
 const tail = (log, n = 30) => String(log || '').split('\n').filter(Boolean).slice(-n).join('\n');
-
-// Phase 1 has no sign-in yet: fleet acts for DEV_LOGIN, a local-only variable. Phase 2 replaces this with the login.flisk.si session.
-const loginOf = (env) => (typeof env.DEV_LOGIN === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(env.DEV_LOGIN) ? env.DEV_LOGIN : null);
+const LOGIN_ORIGIN = 'https://login.flisk.si';
 
 export async function handle(request, env, opts = {}) {
-  const { pathname: path } = new URL(request.url);
+  const url = new URL(request.url);
+  const path = url.pathname;
   const method = request.method;
+  const origin = url.origin;
 
-  if (method === 'GET' && path === '/') return new Response(PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  if (method === 'GET' && path === '/') return page(PAGE);
+
+  // Sign-in: identity comes from login.flisk.si (the same GitHub app as chat). A state value ties the return to this browser.
+  if (method === 'GET' && path === '/auth/start') {
+    if (!env.SESSION_SECRET || !env.LOGIN_PUBLIC_KEY) return page('<p>Sign-in is not set up on this copy of Ship yet.</p>', 503);
+    const state = newId() + newId();
+    const back = new URL('/auth/done', origin);
+    back.searchParams.set('s', state);
+    const headers = new Headers({ location: `${env.LOGIN_ORIGIN || LOGIN_ORIGIN}/start?return=${encodeURIComponent(back.href)}` });
+    headers.append('set-cookie', `${STATE_COOKIE}=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`);
+    return new Response(null, { status: 302, headers });
+  }
+  if (method === 'GET' && path === '/auth/done') {
+    const cookie = /(?:^|;\s*)__Host-ship_state=([^;]+)/.exec(request.headers.get('cookie') || '')?.[1] || '';
+    const st = url.searchParams.get('s') || '';
+    const who = env.LOGIN_PUBLIC_KEY && st && st === cookie
+      ? await verifyLoginToken(url.searchParams.get('flisk_token'), env.LOGIN_PUBLIC_KEY, origin)
+      : null;
+    if (!who) return page('<p>The sign-in link expired. <a href="/auth/start">Start again</a>.</p>', 400);
+    const headers = new Headers({ location: '/' });
+    headers.append('set-cookie', await sessionCookie(env, who.login));
+    headers.append('set-cookie', clearCookie(STATE_COOKIE));
+    return new Response(null, { status: 303, headers });
+  }
+  if (method === 'POST' && path === '/auth/logout') {
+    const headers = new Headers({ location: '/' });
+    headers.append('set-cookie', clearCookie(COOKIE));
+    return new Response(null, { status: 303, headers });
+  }
+  if (method === 'GET' && path === '/api/me') {
+    const login = await readSession(env, request);
+    return login ? json({ login }) : json({ error: 'not signed in' }, 401);
+  }
 
   if (method === 'POST' && path === '/api/projects') {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
     const body = await request.json().catch(() => ({}));
     const parsed = parseRepo(body?.repo);
     if (!parsed) return json({ error: 'repo must look like owner/name' }, 400);
     const id = newId();
-    await env.DB.prepare('INSERT INTO projects (id, owner, repo, created_at) VALUES (?, ?, ?, ?)').bind(id, parsed.owner, parsed.repo, new Date().toISOString()).run();
+    await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, parsed.owner, parsed.repo, login, new Date().toISOString()).run();
     return json({ id, ...parsed }, 201);
   }
 
   let m = /^\/api\/projects\/([^/]+)\/deploy$/.exec(path);
   if (method === 'POST' && m) {
-    const login = loginOf(env);
-    if (!login) return json({ error: 'sign-in is not available yet' }, 401);
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const project = await env.DB.prepare('SELECT id, owner, repo FROM projects WHERE id = ?').bind(m[1]).first();
+    // Only the person who created the project may deploy it.
+    const project = await env.DB.prepare('SELECT id, owner, repo FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
     if (!project) return json({ error: 'not found' }, 404);
     const deploymentId = newId();
     await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, new Date().toISOString()).run();
@@ -41,8 +80,11 @@ export async function handle(request, env, opts = {}) {
 
   m = /^\/api\/deployments\/([^/]+)$/.exec(path);
   if (method === 'GET' && m) {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const d = await env.DB.prepare('SELECT id, project_id, pod_id, status, url, log FROM deployments WHERE id = ?').bind(m[1]).first();
+    const d = await env.DB.prepare(`SELECT d.id, d.project_id, d.pod_id, d.status, d.url, d.log FROM deployments d
+      JOIN projects p ON p.id = d.project_id WHERE d.id = ? AND p.user_login = ?`).bind(m[1], login).first();
     if (!d) return json({ error: 'not found' }, 404);
     return json({ id: d.id, projectId: d.project_id, status: d.status, url: d.url, log: tail(d.log) });
   }
@@ -53,4 +95,3 @@ export async function handle(request, env, opts = {}) {
 export default {
   fetch: (request, env) => handle(request, env),
 };
-

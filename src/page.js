@@ -148,6 +148,19 @@ async function poll(p) {
   else msg(r.status === 'live' ? 'Live.' : 'Deploy failed. See the logs.');
 }
 
+// Signed out: the button starts sign-in with GitHub (through login.flisk.si). Signed in: it deploys.
+fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((me) => {
+  if (me && me.login) {
+    msg('Signed in as ' + me.login + '.');
+    $('crumb').textContent = 'New project';
+  } else {
+    $('go').type = 'button';
+    $('go').textContent = 'Sign in with GitHub';
+    $('go').onclick = () => { location.href = '/auth/start'; };
+    msg('Sign in with GitHub to deploy a repo.');
+  }
+}).catch(() => msg(''));
+
 $('f').onsubmit = async (e) => {
   e.preventDefault();
   const repo = $('repo').value.trim();
