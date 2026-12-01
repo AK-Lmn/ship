@@ -142,7 +142,7 @@ async function poll(p) {
   clearTimeout(timer);
   const r = await (await fetch('/api/deployments/' + p.deployId)).json().catch(() => null);
   if (!r || r.error) return;
-  p.status = r.status; p.url = r.url || p.url; p.log = r.log;
+  p.status = r.status; p.url = r.domain || r.url || p.url; p.log = r.log;
   save(); renderGrid(); if (current && current.id === p.id) { current = p; renderSide(); }
   if (r.status !== 'live' && r.status !== 'failed') timer = setTimeout(() => poll(p), 2000);
   else msg(r.status === 'live' ? 'Live.' : 'Deploy failed. See the logs.');

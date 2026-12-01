@@ -1,4 +1,5 @@
 import { parseRepo } from './validate.js';
+import { domainOf, proxyToPod, slugFor, slugOfHost } from './domain.js';
 import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
@@ -15,6 +16,10 @@ export async function handle(request, env, opts = {}) {
   const path = url.pathname;
   const method = request.method;
   const origin = url.origin;
+
+  // A request forwarded by Founder's Worker for <slug>.app.flisk.si: serve the site that name belongs to.
+  const siteSlug = slugOfHost(url.hostname);
+  if (siteSlug) return proxyToPod(env, request, siteSlug, opts.fetchImpl);
 
   if (method === 'GET' && path === '/') return page(PAGE);
 
@@ -57,8 +62,8 @@ export async function handle(request, env, opts = {}) {
     const parsed = parseRepo(body?.repo);
     if (!parsed) return json({ error: 'repo must look like owner/name' }, 400);
     const id = newId();
-    await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, created_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, parsed.owner, parsed.repo, login, new Date().toISOString()).run();
+    await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, slug, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, parsed.owner, parsed.repo, login, slugFor(parsed.owner, parsed.repo), new Date().toISOString()).run();
     return json({ id, ...parsed }, 201);
   }
 
@@ -83,10 +88,10 @@ export async function handle(request, env, opts = {}) {
     const login = await readSession(env, request);
     if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const d = await env.DB.prepare(`SELECT d.id, d.project_id, d.pod_id, d.status, d.url, d.log FROM deployments d
+    const d = await env.DB.prepare(`SELECT d.id, d.project_id, d.pod_id, d.status, d.url, d.log, p.slug FROM deployments d
       JOIN projects p ON p.id = d.project_id WHERE d.id = ? AND p.user_login = ?`).bind(m[1], login).first();
     if (!d) return json({ error: 'not found' }, 404);
-    return json({ id: d.id, projectId: d.project_id, status: d.status, url: d.url, log: tail(d.log) });
+    return json({ id: d.id, projectId: d.project_id, status: d.status, url: d.url, domain: d.status === 'live' ? domainOf(d.slug) : null, log: tail(d.log) });
   }
 
   return json({ error: 'not found' }, 404);
