@@ -1,5 +1,6 @@
 import { parseRepo } from './validate.js';
 import { domainOf, proxyToPod, slugFor, slugOfHost } from './domain.js';
+import { serveStatic, uploadRoute } from './static-site.js';
 import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
@@ -20,7 +21,10 @@ export async function handle(request, env, opts = {}) {
 
   // A request forwarded by Founder's Worker for <slug>.app.flisk.si: serve the site that name belongs to.
   const siteSlug = slugOfHost(url.hostname);
-  if (siteSlug) return proxyToPod(env, request, siteSlug, opts.fetchImpl);
+  if (siteSlug) return (await serveStatic(env, siteSlug, request)) || proxyToPod(env, request, siteSlug, opts.fetchImpl);
+
+  // A pod uploading the files of a site it just built (token per running deployment).
+  if (path.startsWith('/api/upload/')) return (await uploadRoute(env, request, url)) || json({ error: 'not found' }, 404);
 
   if (method === 'GET' && path === '/') return page(PAGE);
 
@@ -74,7 +78,7 @@ export async function handle(request, env, opts = {}) {
     if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
     // Only the person who created the project may deploy it.
-    const project = await env.DB.prepare('SELECT id, owner, repo FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
+    const project = await env.DB.prepare('SELECT id, owner, repo, slug FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
     if (!project) return json({ error: 'not found' }, 404);
     const deploymentId = newId();
     await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, new Date().toISOString()).run();

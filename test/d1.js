@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 export function fakeD1() {
   const raw = new Database(':memory:');
   raw.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const conv = (a) => a.map((v) => (v instanceof ArrayBuffer ? new Uint8Array(v) : v));
   const stmt = (sql, args = []) => ({
-    bind: (...a) => stmt(sql, a),
+    bind: (...a) => stmt(sql, conv(a)),
     first: async () => raw.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: raw.prepare(sql).all(...args) }),
     run: async () => { raw.prepare(sql).run(...args); return { success: true }; },
