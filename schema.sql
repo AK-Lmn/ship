@@ -1,10 +1,12 @@
 -- Idempotent: re-run with `bunx wrangler@4 d1 execute flisk-ship --remote --file schema.sql`.
 
 -- A GitHub repo someone wants online. owner/repo are validated before they are stored.
+-- user_login is the signed-in person who added it; only they can deploy or read it.
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   owner TEXT NOT NULL,
   repo TEXT NOT NULL,
+  user_login TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 
