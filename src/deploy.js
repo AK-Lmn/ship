@@ -1,6 +1,7 @@
 // deploy(project): start pod -> clone -> flisk up in the background -> wait for health -> share the port -> url.
 // Every step lands in the deployment row. On any failure the pod is stopped and the error is recorded.
 import { parseRepo } from './validate.js';
+import { linkCheckCommand } from './link-check.js';
 
 export const PORT = 3000;
 const DIR = '$HOME/app';
@@ -56,6 +57,10 @@ export async function deploy(project, deps) {
       const built = await fleet.run(podId, jekyllBuildCommand(), 900);
       if (built.error || built.data?.exitCode !== 0) throw fail(`jekyll build failed: ${built.error || output(built.data)}`);
       startup = serveSiteCommand();
+      // Report only: a missing file is shown in the log, the site still goes live.
+      const links = await fleet.run(podId, linkCheckCommand(`${DIR}/_site`));
+      const missing = String(links.data?.stdout ?? '').trim();
+      await log(missing ? `links to missing files (visitors see 404):\n${missing}` : 'every local link has a file');
       await log('serve _site');
       const served = await fleet.run(podId, startup);
       if (served.error || (served.data?.exitCode ?? 0) !== 0) throw fail(`serve failed: ${served.error || output(served.data)}`);
