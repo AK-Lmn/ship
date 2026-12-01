@@ -12,6 +12,8 @@ head_sampling_rate = 1
 
 [vars]
 FLEET_URL = "https://fleet.flisk.si"
+# Sign-in: login.flisk.si signs people in with GitHub; this public key checks its tokens (the same key chat uses).
+LOGIN_PUBLIC_KEY = "g_3cGlqaMDf4mM4Bgfv8EO6js7yW_bcSW7cOUpSwLc0"
 
 [[durable_objects.bindings]]
 name = "DEPLOY_JOB"
@@ -26,9 +28,6 @@ new_sqlite_classes = ["DeployJob"]
 binding = "DB"
 database_name = "flisk-ship"
 database_id = "0223447b-40fc-4f23-a0e5-3a39bda70cae"
-
-# Sign-in: login.flisk.si signs people in with GitHub and this public key checks its tokens (the same key chat uses).
-LOGIN_PUBLIC_KEY = "g_3cGlqaMDf4mM4Bgfv8EO6js7yW_bcSW7cOUpSwLc0"
 
 # Secrets (never committed), set with `bunx wrangler@4 secret put <NAME>`:
 #   FLEET_SERVICE_SECRET  same value as the matching service secret on fleet (32+ characters)
