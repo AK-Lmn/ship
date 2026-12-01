@@ -159,8 +159,7 @@ $('f').onsubmit = async (e) => {
   const d = await post('/api/projects/' + p.id + '/deploy');
   $('go').disabled = false;
   if (!d.ok) {
-    p.status = 'failed';
-    projects.unshift(p); save(); renderProjects(); renderGrid();
+    // A refused deploy never started, so it gets no card. Only real deploys show on the canvas.
     return msg(d.data.error === 'sign-in is not available yet' ? 'Sign-in is not available yet. Deploys open once sign-in is built.' : (d.data.error || 'Deploy did not start.'));
   }
   p.deployId = d.data.id;
