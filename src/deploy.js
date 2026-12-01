@@ -17,6 +17,14 @@ export const healthCommand = (port) => `curl -s -o /dev/null -w '%{http_code}' h
 // cleared (the site is served from the root, so /agentic-comparison/... links would 404), and serves _site.
 export const siteKindCommand = () => `cd "${DIR}" && if [ -f _config.yml ]; then echo jekyll; else echo none; fi`;
 export const jekyllBuildCommand = () => `cd "${DIR}" && (command -v bundle >/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ruby-full ruby-bundler build-essential zlib1g-dev)) && bundle config set --local path vendor/bundle && bundle install && bundle exec jekyll build --baseurl ""`;
+// Fleet answers one call in under about 100 seconds (Cloudflare cuts longer ones, HTTP 524), and a first build is slower.
+// So the build runs in the background on the pod, and short calls poll it. The script goes in as base64, so quoting cannot break it.
+export const startBuildCommand = () => {
+  const b64 = btoa(`${jekyllBuildCommand()}\n`);
+  return `rm -f /tmp/build.exit; echo ${b64} | base64 -d > /tmp/build.sh && (nohup sh -c 'sh /tmp/build.sh > /tmp/build.log 2>&1; echo $? > /tmp/build.exit' > /dev/null 2>&1 &)`;
+};
+// Prints DONE:<exit code> when the build has finished, RUNNING while it has not, then the end of its log.
+export const buildStatusCommand = () => `if [ -f /tmp/build.exit ]; then echo DONE:$(cat /tmp/build.exit); else echo RUNNING; fi; tail -c 300 /tmp/build.log 2>/dev/null`;
 export const serveSiteCommand = () => `cd "${DIR}/_site" && (nohup python3 -m http.server ${PORT} --bind 0.0.0.0 > /tmp/http.log 2>&1 &)`;
 
 const healthy = (stdout) => /^[23]\d\d$/.test(String(stdout ?? '').trim());
@@ -25,7 +33,7 @@ const STOPPED = [200, 404, 410];
 const output = (data) => [data?.stderr, data?.stdout].map((s) => String(s ?? '').trim()).filter(Boolean).join('\n').slice(-300);
 
 export async function deploy(project, deps) {
-  const { db, fleet, deploymentId, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40 } = deps;
+  const { db, fleet, deploymentId, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), pollMs = 3000, maxPolls = 40, buildPollMs = 6000, buildPolls = 150 } = deps;
   let podId = null;
   const log = async (line) => db.prepare(`UPDATE deployments SET log = log || ? WHERE id = ?`).bind(`${line}\n`, deploymentId).run();
   const set = async (fields) => {
@@ -54,8 +62,17 @@ export async function deploy(project, deps) {
     const kind = await fleet.run(podId, siteKindCommand());
     if (String(kind.data?.stdout ?? '').trim() === 'jekyll') {
       await log('build jekyll site (first run installs ruby, a few minutes)');
-      const built = await fleet.run(podId, jekyllBuildCommand(), 900);
-      if (built.error || built.data?.exitCode !== 0) throw fail(`jekyll build failed: ${built.error || output(built.data)}`);
+      const began = await fleet.run(podId, startBuildCommand());
+      if (began.error || (began.data?.exitCode ?? 0) !== 0) throw fail(`jekyll build failed to start: ${began.error || output(began.data)}`);
+      let finished = null;
+      for (let i = 0; i < buildPolls && !finished; i++) {
+        await sleep(buildPollMs);
+        const st = await fleet.run(podId, buildStatusCommand());
+        const m = /^DONE:(\d+)/m.exec(String(st.data?.stdout ?? ''));
+        if (m) finished = { code: Number(m[1]), tail: String(st.data?.stdout ?? '').replace(/^DONE:\d+\n?/, '').trim() };
+      }
+      if (!finished) throw fail('jekyll build did not finish in time');
+      if (finished.code !== 0) throw fail(`jekyll build failed: ${finished.tail}`);
       startup = serveSiteCommand();
       // Report only: a missing file is shown in the log, the site still goes live.
       const links = await fleet.run(podId, linkCheckCommand(`${DIR}/_site`));
