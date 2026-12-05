@@ -65,7 +65,7 @@ a{color:var(--accent)}
   </aside>
   <section class="canvas">
     <form class="bar" id="f">
-      <input id="repo" placeholder="owner/repo, for example octo/hello" autocomplete="off" required>
+      <input id="repo" aria-label="GitHub repository, owner/repo" placeholder="owner/repo, for example octo/hello" autocomplete="off" required>
       <button id="go">Deploy</button>
     </form>
     <div class="status-line" id="msg"></div>
