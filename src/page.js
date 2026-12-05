@@ -92,7 +92,8 @@ try { projects = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { projec
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(projects)); } catch {} };
 let current = null; // { id, repo, deployId, url, status, log }
 let tab = 'logs';
-let timer = null;
+// Deploys still going are followed on their own timers, so every unfinished card updates after a reload.
+const watching = new Set();
 
 // A network failure resolves to a plain answer, so the form can recover and say what happened.
 const post = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) })
@@ -142,7 +143,7 @@ function renderSide() {
   } else {
     const url = current.url;
     $('body').innerHTML = url
-      ? '<p>Public link</p><p><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a></p><p class="muted">Anyone with the link can open it. The site runs on a Fleet pod, billed to the provider account that started it.</p>'
+      ? '<p>Public link</p><p><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a></p><p class="muted">Anyone with the link can open it.</p>'
       : '<p class="muted">The link appears here once the site is live.</p>';
   }
 }
@@ -156,17 +157,24 @@ function openProject(id) {
   if (p.deployId && p.status !== 'live' && p.status !== 'failed') poll(p);
 }
 
-async function poll(p) {
-  clearTimeout(timer);
+// Starts following one deploy; a second call for the same project does not start another loop.
+function poll(p) {
+  if (watching.has(p.id)) return;
+  watching.add(p.id);
+  check(p);
+}
+
+async function check(p) {
+  const again = () => setTimeout(() => check(p), 2000);
   const res = await fetch('/api/deployments/' + p.deployId).catch(() => null);
-  if (!res) { msg('Lost the connection. Retrying...'); timer = setTimeout(() => poll(p), 2000); return; }
+  if (!res) { msg('Lost the connection. Retrying...'); again(); return; }
   const r = await res.json().catch(() => ({ error: 'unreadable answer' }));
   // Not signed in (or not this person's deploy): say so, instead of leaving the card at Queued with no message.
-  if (r.error) return msg(res.status === 401 ? 'Sign in again to see this deploy.' : 'This deploy is not on your account.');
+  if (r.error) { watching.delete(p.id); return msg(res.status === 401 ? 'Sign in again to see this deploy.' : 'This deploy is not on your account.'); }
   p.status = r.status; p.url = r.domain || r.url || p.url; p.log = r.log;
   save(); renderGrid(); if (current && current.id === p.id) { current = p; renderSide(); }
-  if (r.status !== 'live' && r.status !== 'failed') timer = setTimeout(() => poll(p), 2000);
-  else msg(r.status === 'live' ? 'Live.' : 'Deploy failed. See the logs.');
+  if (r.status !== 'live' && r.status !== 'failed') again();
+  else { watching.delete(p.id); msg(r.status === 'live' ? 'Live.' : 'Deploy failed. See the logs.'); }
 }
 
 // Signed out: the button starts sign-in with GitHub (through login.flisk.si). Signed in: it deploys.
@@ -174,6 +182,8 @@ fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((me) => {
   if (me && me.login) {
     msg('Signed in as ' + me.login + '.');
     $('crumb').textContent = 'New project';
+    // Deploys that were still building when the page was left keep updating here.
+    projects.filter((p) => p.deployId && p.status !== 'live' && p.status !== 'failed').forEach(poll);
   } else {
     askSignIn();
   }

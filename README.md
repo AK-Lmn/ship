@@ -17,7 +17,7 @@ Sign-in is GitHub through login.flisk.si. A deploy runs for the signed-in person
     bunx wrangler@4 secret put SECRETS_KEY            # 32+ random characters; changing it makes saved app secrets unreadable
     bunx wrangler@4 deploy
 
-Without `SESSION_SECRET` sign-in shows "Sign-in is not set up on this copy of Ship yet." Without `SECRETS_KEY` the secrets API answers 503.
+Without `SESSION_SECRET` sign-in shows "Sign-in is not set up on this copy of Ship yet." Without `SECRETS_KEY` saving secrets answers 503 (listing the names still works).
 
 ## App secrets
 

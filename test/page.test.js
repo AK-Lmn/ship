@@ -14,4 +14,10 @@ describe('the page', () => {
   test('a session that ended offers sign-in instead of a bare error', () => {
     expect(PAGE).toContain('if (created.status === 401) return askSignIn();');
   });
+  test('a deploy still building after a reload keeps updating its card', () => {
+    expect(PAGE).toContain("projects.filter((p) => p.deployId && p.status !== 'live' && p.status !== 'failed').forEach(poll);");
+  });
+  test('the share tab makes no billing claim the code does not back', () => {
+    expect(PAGE).not.toContain('billed to the provider account');
+  });
 });
