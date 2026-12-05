@@ -19,7 +19,7 @@ export async function freeSlug(db, owner, repo, newSuffix) {
   throw new Error('no free public name');
 }
 
-export const slugOfHost =(hostname) => HOST.exec(String(hostname || '').toLowerCase())?.[1] || null;
+export const slugOfHost = (hostname) => HOST.exec(String(hostname || '').toLowerCase())?.[1] || null;
 export const domainOf = (slug) => (slug ? `https://${slug}.${APP_HOST}` : null);
 
 const DROP = ['host', 'cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry', 'x-forwarded-for', 'x-forwarded-proto', 'x-real-ip'];
