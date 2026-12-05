@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { handle } from '../src/index.js';
 import { deploy, startupCommand, writeEnvCommand } from '../src/deploy.js';
 import { checkSecrets, envFile, loadSecrets, open, seal } from '../src/secrets.js';
@@ -98,10 +101,19 @@ describe('deploy with secrets', () => {
     expect(fleet.calls.find((c) => c[0] === 'share')[3]).not.toContain('hunter2');
   });
   test('the env file written on the pod reads back as the same values', () => {
-    const cmd = writeEnvCommand({ API_KEY: "a'b", NAME: 'café' }).replace('$HOME/.ship.env', '/dev/stdout').replace('umask 077; ', '');
-    const f = Bun.spawnSync(['sh', '-c', cmd]).stdout.toString();
-    const out = Bun.spawnSync(['sh', '-c', `${f}printf %s "$API_KEY|$NAME"`]).stdout.toString();
-    expect(out).toBe("a'b|café");
+    // Writes to a temp file, not /dev/stdout: some sandboxes and CI containers have no /dev/stdout device.
+    const dir = mkdtempSync(join(tmpdir(), 'ship-env-'));
+    const target = join(dir, 'env');
+    try {
+      const cmd = writeEnvCommand({ API_KEY: "a'b", NAME: 'café' }).replace('$HOME/.ship.env', target);
+      const wrote = Bun.spawnSync(['sh', '-c', cmd]);
+      expect(wrote.exitCode).toBe(0);
+      const f = readFileSync(target, 'utf8');
+      const out = Bun.spawnSync(['sh', '-c', `${f}printf %s "$API_KEY|$NAME"`]).stdout.toString();
+      expect(out).toBe("a'b|café");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   test('the startup command reads the env file before flisk up', () => {
     expect(startupCommand()).toMatch(/\.ship\.env.*set -a.*flisk up/);

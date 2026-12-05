@@ -140,8 +140,11 @@ function openProject(id) {
 
 async function poll(p) {
   clearTimeout(timer);
-  const r = await (await fetch('/api/deployments/' + p.deployId)).json().catch(() => null);
-  if (!r || r.error) return;
+  const res = await fetch('/api/deployments/' + p.deployId).catch(() => null);
+  if (!res) { msg('Lost the connection. Retrying...'); timer = setTimeout(() => poll(p), 2000); return; }
+  const r = await res.json().catch(() => ({ error: 'unreadable answer' }));
+  // Not signed in (or not this person's deploy): say so, instead of leaving the card at Queued with no message.
+  if (r.error) return msg(res.status === 401 ? 'Sign in again to see this deploy.' : 'This deploy is not on your account.');
   p.status = r.status; p.url = r.domain || r.url || p.url; p.log = r.log;
   save(); renderGrid(); if (current && current.id === p.id) { current = p; renderSide(); }
   if (r.status !== 'live' && r.status !== 'failed') timer = setTimeout(() => poll(p), 2000);
@@ -173,7 +176,7 @@ $('f').onsubmit = async (e) => {
   $('go').disabled = false;
   if (!d.ok) {
     // A refused deploy never started, so it gets no card. Only real deploys show on the canvas.
-    return msg(d.data.error === 'sign-in is not available yet' ? 'Sign-in is not available yet. Deploys open once sign-in is built.' : (d.data.error || 'Deploy did not start.'));
+    return msg(d.data.error || 'Deploy did not start.');
   }
   p.deployId = d.data.id;
   projects.unshift(p); save(); $('repo').value = '';

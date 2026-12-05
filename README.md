@@ -2,7 +2,7 @@
 
 ship.flisk.si: paste a GitHub repo (`owner/name`), get a public URL. A Cloudflare Worker starts a Fleet pod, clones the repo, runs `flisk up`, waits for the app to answer on port 3000, and shares that port.
 
-Phase 1 only: no sign-in yet (fleet acts for `DEV_LOGIN`, local only), no cleanup cron, no Vite host rewrite.
+Sign-in is GitHub through login.flisk.si. A deploy runs for the signed-in person. Not built yet: a cleanup cron, a Vite host rewrite.
 
 ## Run the tests
 
@@ -12,8 +12,12 @@ Phase 1 only: no sign-in yet (fleet acts for `DEV_LOGIN`, local only), no cleanu
 
     bunx wrangler@4 d1 create flisk-ship        # put the id in wrangler.toml
     bunx wrangler@4 d1 execute flisk-ship --remote --file schema.sql
-    bunx wrangler@4 secret put FLEET_SERVICE_SECRET
+    bunx wrangler@4 secret put FLEET_SERVICE_SECRET   # same value as fleet's service secret
+    bunx wrangler@4 secret put SESSION_SECRET         # 32+ random characters, signs the session cookie
+    bunx wrangler@4 secret put SECRETS_KEY            # 32+ random characters; changing it makes saved app secrets unreadable
     bunx wrangler@4 deploy
+
+Without `SESSION_SECRET` sign-in shows "Sign-in is not set up on this copy of Ship yet." Without `SECRETS_KEY` the secrets API answers 503.
 
 ## App secrets
 
