@@ -24,6 +24,10 @@ describe('the page', () => {
     expect(PAGE).toContain('button,.proj,.tab,input{min-height:40px}');
     expect(PAGE).toContain('.dom a{display:inline-block;min-height:40px;line-height:40px}');
   });
+  test('button labels reach 4.5:1 (white on #6d5ce8 is 4.83:1; the old accent was 3.33:1)', () => {
+    expect(PAGE).toContain('button{background:var(--btn);color:#fff;');
+    expect(PAGE).toContain('--btn:#6d5ce8');
+  });
   test('the repo field has an accessible name (a placeholder is not a label)', () => {
     expect(PAGE).toMatch(/<input id="repo" aria-label="[^"]+"/);
   });

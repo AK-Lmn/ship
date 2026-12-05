@@ -4,7 +4,7 @@
 export const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ship</title>
 <style>
-:root{--bg:#0b0c10;--panel:#121419;--card:#171a21;--line:#262a33;--fg:#e9ebf0;--muted:#8a919e;--ok:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--accent:#8b7cf6}
+:root{--bg:#0b0c10;--panel:#121419;--card:#171a21;--line:#262a33;--fg:#e9ebf0;--muted:#8a919e;--ok:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--accent:#8b7cf6;--btn:#6d5ce8}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
@@ -22,7 +22,7 @@ aside h4{margin:4px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:upp
 .canvas{flex:1;position:relative;overflow:auto;padding:28px;min-width:0}
 .bar{display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap}
 input{background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px 12px;min-width:260px;font:inherit}
-button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button{background:var(--btn);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 /* Touch targets are at least 40px tall (the Deploy button, project rows, panel tabs and the link on a card were 15-39px). */
 button,.proj,.tab,input{min-height:40px}
