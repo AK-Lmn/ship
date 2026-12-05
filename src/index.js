@@ -1,5 +1,5 @@
 import { parseRepo } from './validate.js';
-import { domainOf, proxyToPod, slugFor, slugOfHost } from './domain.js';
+import { domainOf, freeSlug, proxyToPod, slugOfHost } from './domain.js';
 import { serveStatic, uploadRoute } from './static-site.js';
 import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
@@ -67,8 +67,9 @@ export async function handle(request, env, opts = {}) {
     const parsed = parseRepo(body?.repo);
     if (!parsed) return json({ error: 'repo must look like owner/name' }, 400);
     const id = newId();
+    const slug = await freeSlug(env.DB, parsed.owner, parsed.repo, () => newId().slice(0, 6));
     await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, slug, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, parsed.owner, parsed.repo, login, slugFor(parsed.owner, parsed.repo), new Date().toISOString()).run();
+      .bind(id, parsed.owner, parsed.repo, login, slug, new Date().toISOString()).run();
     return json({ id, ...parsed }, 201);
   }
 
