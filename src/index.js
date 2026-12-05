@@ -5,6 +5,7 @@ import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
 import { checkSecrets, saveSecrets, secretNames } from './secrets.js';
+import { fleetClient } from './fleet.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const page = (html, status = 200) => new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -87,6 +88,30 @@ export async function handle(request, env, opts = {}) {
     if (opts.startJob) await opts.startJob(payload);
     else await env.DEPLOY_JOB.get(env.DEPLOY_JOB.idFromName(deploymentId)).fetch('https://job/start', { method: 'POST', body: JSON.stringify(payload) });
     return json({ id: deploymentId }, 202);
+  }
+
+  // Delete a project and everything it stored. Owner only. Refused while a deploy is still running (its pod would be
+  // orphaned); if a pod cannot be confirmed stopped, the project is kept so it can be retried.
+  m = /^\/api\/projects\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && m) {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
+    if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
+    const project = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
+    if (!project) return json({ error: 'not found' }, 404);
+    const busy = await env.DB.prepare("SELECT 1 AS busy FROM deployments WHERE project_id = ? AND status IN ('queued', 'running') LIMIT 1").bind(project.id).first();
+    if (busy) return json({ error: 'a deploy is still running; delete it after it finishes' }, 409);
+    const pods = await env.DB.prepare('SELECT DISTINCT pod_id FROM deployments WHERE project_id = ? AND pod_id IS NOT NULL').bind(project.id).all();
+    const stop = opts.stopPod || ((podId) => fleetClient(env, login).stop(podId));
+    for (const { pod_id: podId } of pods.results || []) {
+      const res = await stop(podId).catch(() => ({ status: 0 }));
+      if (![200, 404, 410].includes(res.status)) return json({ error: 'could not stop a pod; the project was kept, try again' }, 502);
+    }
+    await env.DB.prepare('DELETE FROM site_files WHERE deployment_id IN (SELECT id FROM deployments WHERE project_id = ?)').bind(project.id).run();
+    await env.DB.prepare('DELETE FROM deployments WHERE project_id = ?').bind(project.id).run();
+    await env.DB.prepare('DELETE FROM project_secrets WHERE project_id = ?').bind(project.id).run();
+    await env.DB.prepare('DELETE FROM projects WHERE id = ?').bind(project.id).run();
+    return new Response(null, { status: 204 });
   }
 
   // App secrets: set with PUT {NAME: value | null}; GET lists names only. Values are never sent back.
