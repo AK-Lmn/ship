@@ -4,7 +4,7 @@
 export const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ship</title>
 <style>
-:root{--bg:#0b0c10;--panel:#121419;--card:#171a21;--line:#262a33;--fg:#e9ebf0;--muted:#8a919e;--ok:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--accent:#8b7cf6}
+:root{--bg:#0b0c10;--panel:#121419;--card:#171a21;--line:#262a33;--fg:#e9ebf0;--muted:#8a919e;--ok:#3ecf8e;--warn:#f5b84b;--bad:#ff6b6b;--accent:#8b7cf6;--btn:#6d5ce8}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
@@ -22,8 +22,11 @@ aside h4{margin:4px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:upp
 .canvas{flex:1;position:relative;overflow:auto;padding:28px;min-width:0}
 .bar{display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap}
 input{background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px 12px;min-width:260px;font:inherit}
-button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button{background:var(--btn);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
+/* Touch targets are at least 40px tall (the Deploy button, project rows, panel tabs and the link on a card were 15-39px). */
+button,.proj,.tab,input{min-height:40px}
+.dom a{display:inline-block;min-height:40px;line-height:40px}
 .status-line{color:var(--muted);min-height:20px;margin-bottom:14px}
 .grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
 .node{width:300px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;cursor:pointer;min-width:0}
@@ -39,7 +42,7 @@ button:disabled{opacity:.5;cursor:default}
 .pill.failed .dot{background:var(--bad)}
 .pill.live{color:var(--ok)}.pill.running,.pill.queued{color:var(--warn)}.pill.failed{color:var(--bad)}
 @keyframes pulse{50%{opacity:.25}}
-.side{width:380px;border-left:1px solid var(--line);background:var(--panel);display:none;flex-direction:column;min-height:0}
+.side{width:380px;padding:0;border-left:1px solid var(--line);border-right:0;background:var(--panel);display:none;flex-direction:column;min-height:0}
 .side.open{display:flex}
 .tabs{display:flex;gap:4px;padding:10px;border-bottom:1px solid var(--line)}
 .tab{background:none;color:var(--muted);padding:6px 10px;border-radius:6px;font-weight:500}
@@ -49,7 +52,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px s
 .muted{color:var(--muted)}
 a{color:var(--accent)}
 .empty{border:1px dashed var(--line);border-radius:12px;padding:40px;text-align:center;color:var(--muted);width:100%}
-@media (max-width:760px){aside{display:none}.side{width:100%}.canvas{padding:16px}}
+@media (max-width:760px){aside{display:none}.side{width:100%}.canvas{padding:16px}.main:has(.side.open) .canvas{display:none}}
 </style></head>
 <body>
 <header>
@@ -65,7 +68,7 @@ a{color:var(--accent)}
   </aside>
   <section class="canvas">
     <form class="bar" id="f">
-      <input id="repo" placeholder="owner/repo, for example octo/hello" autocomplete="off" required>
+      <input id="repo" aria-label="GitHub repository, owner/repo" placeholder="owner/repo, for example octo/hello" autocomplete="off" required>
       <button id="go">Deploy</button>
     </form>
     <div class="status-line" id="msg"></div>
@@ -73,7 +76,7 @@ a{color:var(--accent)}
       <div class="empty" id="empty">Paste a GitHub repo above. It becomes a service here, with a link once it is live.</div>
     </div>
   </section>
-  <aside class="side" id="side" style="width:380px;border-left:1px solid var(--line);border-right:0;padding:0">
+  <aside class="side" id="side">
     <div class="tabs">
       <button class="tab on" data-tab="logs">Logs</button>
       <button class="tab" data-tab="share">Share</button>
