@@ -30,6 +30,7 @@ button:disabled{opacity:.5;cursor:default}
 .node:hover,.node.on{border-color:var(--accent)}
 .node.soon{border-style:dashed;cursor:default;color:var(--muted);background:transparent}
 .node.soon:hover{border-color:var(--line)}
+.node:focus-visible,.proj:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .node h3{margin:0 0 4px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px;word-break:break-all}
 .dom{color:var(--muted);font-size:12.5px;word-break:break-all;min-height:18px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 9px;border-radius:999px;background:#ffffff10}
@@ -93,26 +94,43 @@ let current = null; // { id, repo, deployId, url, status, log }
 let tab = 'logs';
 let timer = null;
 
-const post = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) }).then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }));
+// A network failure resolves to a plain answer, so the form can recover and say what happened.
+const post = (u, b) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b || {}) })
+  .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }),
+    () => ({ ok: false, status: 0, data: { error: 'Could not reach Ship. Check your connection and try again.' } }));
 const msg = (t) => { $('msg').textContent = t || ''; };
+// Signed out: the button starts sign-in with GitHub (through login.flisk.si).
+const askSignIn = () => {
+  $('go').type = 'button';
+  $('go').disabled = false;
+  $('go').textContent = 'Sign in with GitHub';
+  $('go').onclick = () => { location.href = '/auth/start'; };
+  msg('Sign in with GitHub to deploy a repo.');
+};
 
 function renderProjects() {
-  $('projects').innerHTML = projects.map((p) => '<div class="proj' + (current && current.id === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '">' + esc(p.repo) + '</div>').join('') || '<div class="muted" style="padding:7px 9px">None yet</div>';
-  $('projects').querySelectorAll('.proj').forEach((el) => el.onclick = () => openProject(el.dataset.id));
+  $('projects').innerHTML = projects.map((p) => '<div class="proj' + (current && current.id === p.id ? ' on' : '') + '" tabindex="0" role="button" data-id="' + esc(p.id) + '">' + esc(p.repo) + '</div>').join('') || '<div class="muted" style="padding:7px 9px">None yet</div>';
+  $('projects').querySelectorAll('.proj').forEach((el) => bindOpen(el));
+}
+
+// Cards are buttons for the keyboard too: Enter or Space opens them, as a click does.
+function bindOpen(el) {
+  el.onclick = () => openProject(el.dataset.id);
+  el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProject(el.dataset.id); } };
 }
 
 function nodeHtml(p) {
   const st = p.status || 'queued';
   const label = { queued: 'Queued', running: 'Building', live: 'Live', failed: 'Failed' }[st] || st;
   const dom = p.url ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.url.replace(/^https?:\\/\\//, '')) + '</a>' : '<span class="muted">' + (st === 'failed' ? 'No link' : 'Link appears when live') + '</span>';
-  return '<div class="node' + (current && current.id === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '"><h3>' + esc(p.repo) + '</h3><div class="dom">' + dom + '</div><div style="margin-top:12px"><span class="pill ' + st + '"><span class="dot"></span>' + label + '</span></div></div>';
+  return '<div class="node' + (current && current.id === p.id ? ' on' : '') + '" tabindex="0" role="button" data-id="' + esc(p.id) + '"><h3>' + esc(p.repo) + '</h3><div class="dom">' + dom + '</div><div style="margin-top:12px"><span class="pill ' + st + '"><span class="dot"></span>' + label + '</span></div></div>';
 }
 
 function renderGrid() {
   const soon = '<div class="node soon"><h3>Database</h3><div class="dom">Coming soon</div></div><div class="node soon"><h3>Add service</h3><div class="dom">Coming soon</div></div>';
   const cards = projects.map((p) => (p.status ? nodeHtml(p) : '')).join('');
   $('grid').innerHTML = (cards ? cards : '<div class="empty">Paste a GitHub repo above. It becomes a service here, with a link once it is live.</div>') + (cards ? soon : '');
-  $('grid').querySelectorAll('.node[data-id]').forEach((el) => el.onclick = () => openProject(el.dataset.id));
+  $('grid').querySelectorAll('.node[data-id]').forEach((el) => bindOpen(el));
 }
 
 function renderSide() {
@@ -157,25 +175,29 @@ fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((me) => {
     msg('Signed in as ' + me.login + '.');
     $('crumb').textContent = 'New project';
   } else {
-    $('go').type = 'button';
-    $('go').textContent = 'Sign in with GitHub';
-    $('go').onclick = () => { location.href = '/auth/start'; };
-    msg('Sign in with GitHub to deploy a repo.');
+    askSignIn();
   }
-}).catch(() => msg(''));
+}).catch(() => msg('Could not reach Ship. Reload the page to try again.'));
 
 $('f').onsubmit = async (e) => {
   e.preventDefault();
+  if ($('go').type === 'button') return askSignIn();
   const repo = $('repo').value.trim();
   $('go').disabled = true; msg('Creating project...');
   const created = await post('/api/projects', { repo });
-  if (!created.ok) { $('go').disabled = false; return msg(created.data.error || 'Could not create the project.'); }
+  if (!created.ok) {
+    $('go').disabled = false;
+    // The session ended while the page was open (or Enter was pressed while signed out): offer sign-in, not a bare error.
+    if (created.status === 401) return askSignIn();
+    return msg(created.data.error || 'Could not create the project.');
+  }
   const p = { id: created.data.id, repo: created.data.owner + '/' + created.data.repo, status: 'queued', log: '' };
   msg('Starting deploy...');
   const d = await post('/api/projects/' + p.id + '/deploy');
   $('go').disabled = false;
   if (!d.ok) {
     // A refused deploy never started, so it gets no card. Only real deploys show on the canvas.
+    if (d.status === 401) return askSignIn();
     return msg(d.data.error || 'Deploy did not start.');
   }
   p.deployId = d.data.id;
