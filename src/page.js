@@ -39,7 +39,7 @@ button:disabled{opacity:.5;cursor:default}
 .pill.failed .dot{background:var(--bad)}
 .pill.live{color:var(--ok)}.pill.running,.pill.queued{color:var(--warn)}.pill.failed{color:var(--bad)}
 @keyframes pulse{50%{opacity:.25}}
-.side{width:380px;border-left:1px solid var(--line);background:var(--panel);display:none;flex-direction:column;min-height:0}
+.side{width:380px;padding:0;border-left:1px solid var(--line);border-right:0;background:var(--panel);display:none;flex-direction:column;min-height:0}
 .side.open{display:flex}
 .tabs{display:flex;gap:4px;padding:10px;border-bottom:1px solid var(--line)}
 .tab{background:none;color:var(--muted);padding:6px 10px;border-radius:6px;font-weight:500}
@@ -49,7 +49,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px s
 .muted{color:var(--muted)}
 a{color:var(--accent)}
 .empty{border:1px dashed var(--line);border-radius:12px;padding:40px;text-align:center;color:var(--muted);width:100%}
-@media (max-width:760px){aside{display:none}.side{width:100%}.canvas{padding:16px}}
+@media (max-width:760px){aside{display:none}.side{width:100%}.canvas{padding:16px}.main:has(.side.open) .canvas{display:none}}
 </style></head>
 <body>
 <header>
@@ -73,7 +73,7 @@ a{color:var(--accent)}
       <div class="empty" id="empty">Paste a GitHub repo above. It becomes a service here, with a link once it is live.</div>
     </div>
   </section>
-  <aside class="side" id="side" style="width:380px;border-left:1px solid var(--line);border-right:0;padding:0">
+  <aside class="side" id="side">
     <div class="tabs">
       <button class="tab on" data-tab="logs">Logs</button>
       <button class="tab" data-tab="share">Share</button>

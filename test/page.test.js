@@ -23,6 +23,13 @@ describe('the page', () => {
   test('the repo field has an accessible name (a placeholder is not a label)', () => {
     expect(PAGE).toMatch(/<input id="repo" aria-label="[^"]+"/);
   });
+  test('the side panel width comes from the stylesheet, so the phone rule can take it to full width', () => {
+    // An inline width beats the max-width media rule: on a phone the open panel took 380px and squeezed the list to nothing.
+    expect(PAGE).not.toMatch(/id="side" style="/);
+    expect(PAGE).toContain('@media (max-width:760px){aside{display:none}.side{width:100%}');
+    // With the panel open on a phone, the list is hidden so the panel gets the whole width.
+    expect(PAGE).toContain('.main:has(.side.open) .canvas{display:none}');
+  });
   test('the share tab makes no billing claim the code does not back', () => {
     expect(PAGE).not.toContain('billed to the provider account');
   });
