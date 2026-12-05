@@ -19,7 +19,8 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - run: bun install --frozen-lockfile --ignore-scripts
+      # No dependencies and no bun.lock: there is nothing to install. Re-add a
+      # `bun install --frozen-lockfile` step (with bun.lock committed) when that changes.
 
       - name: Test
         run: bun test test
