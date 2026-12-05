@@ -168,6 +168,8 @@ async function check(p) {
   const again = () => setTimeout(() => check(p), 2000);
   const res = await fetch('/api/deployments/' + p.deployId).catch(() => null);
   if (!res) { msg('Lost the connection. Retrying...'); again(); return; }
+  // A server error is not a missing deploy: keep following it (only 401 and 404 mean access).
+  if (!res.ok && res.status !== 401 && res.status !== 404) { msg('Ship could not read this deploy. Retrying...'); again(); return; }
   const r = await res.json().catch(() => ({ error: 'unreadable answer' }));
   // Not signed in (or not this person's deploy): say so, instead of leaving the card at Queued with no message.
   if (r.error) { watching.delete(p.id); return msg(res.status === 401 ? 'Sign in again to see this deploy.' : 'This deploy is not on your account.'); }

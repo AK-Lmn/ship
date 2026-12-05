@@ -17,6 +17,9 @@ describe('the page', () => {
   test('a deploy still building after a reload keeps updating its card', () => {
     expect(PAGE).toContain("projects.filter((p) => p.deployId && p.status !== 'live' && p.status !== 'failed').forEach(poll);");
   });
+  test('a server error on the deploy poll is retried, not reported as a missing deploy', () => {
+    expect(PAGE).toContain("if (!res.ok && res.status !== 401 && res.status !== 404) { msg('Ship could not read this deploy. Retrying...'); again(); return; }");
+  });
   test('the share tab makes no billing claim the code does not back', () => {
     expect(PAGE).not.toContain('billed to the provider account');
   });
