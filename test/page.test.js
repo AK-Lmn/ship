@@ -20,6 +20,10 @@ describe('the page', () => {
   test('a server error on the deploy poll is retried, not reported as a missing deploy', () => {
     expect(PAGE).toContain("if (!res.ok && res.status !== 401 && res.status !== 404) { msg('Ship could not read this deploy. Retrying...'); again(); return; }");
   });
+  test('touch targets are at least 40px tall', () => {
+    expect(PAGE).toContain('button,.proj,.tab,input{min-height:40px}');
+    expect(PAGE).toContain('.dom a{display:inline-block;min-height:40px;line-height:40px}');
+  });
   test('the repo field has an accessible name (a placeholder is not a label)', () => {
     expect(PAGE).toMatch(/<input id="repo" aria-label="[^"]+"/);
   });

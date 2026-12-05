@@ -24,6 +24,9 @@ aside h4{margin:4px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:upp
 input{background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px 12px;min-width:260px;font:inherit}
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
+/* Touch targets are at least 40px tall (the Deploy button, project rows, panel tabs and the link on a card were 15-39px). */
+button,.proj,.tab,input{min-height:40px}
+.dom a{display:inline-block;min-height:40px;line-height:40px}
 .status-line{color:var(--muted);min-height:20px;margin-bottom:14px}
 .grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
 .node{width:300px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;cursor:pointer;min-width:0}
