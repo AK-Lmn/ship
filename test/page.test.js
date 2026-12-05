@@ -7,6 +7,10 @@ describe('the page', () => {
     expect(PAGE).toContain('Could not reach Ship. Check your connection and try again.');
     expect(PAGE).toContain('status: 0');
   });
+  test('project and service cards can be reached and opened from the keyboard', () => {
+    expect(PAGE).toContain('tabindex="0" role="button" data-id=');
+    expect(PAGE).toContain("e.key === 'Enter' || e.key === ' '");
+  });
   test('a session that ended offers sign-in instead of a bare error', () => {
     expect(PAGE).toContain('if (created.status === 401) return askSignIn();');
   });

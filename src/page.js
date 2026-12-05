@@ -30,6 +30,7 @@ button:disabled{opacity:.5;cursor:default}
 .node:hover,.node.on{border-color:var(--accent)}
 .node.soon{border-style:dashed;cursor:default;color:var(--muted);background:transparent}
 .node.soon:hover{border-color:var(--line)}
+.node:focus-visible,.proj:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .node h3{margin:0 0 4px;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px;word-break:break-all}
 .dom{color:var(--muted);font-size:12.5px;word-break:break-all;min-height:18px}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:2px 9px;border-radius:999px;background:#ffffff10}
@@ -108,22 +109,28 @@ const askSignIn = () => {
 };
 
 function renderProjects() {
-  $('projects').innerHTML = projects.map((p) => '<div class="proj' + (current && current.id === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '">' + esc(p.repo) + '</div>').join('') || '<div class="muted" style="padding:7px 9px">None yet</div>';
-  $('projects').querySelectorAll('.proj').forEach((el) => el.onclick = () => openProject(el.dataset.id));
+  $('projects').innerHTML = projects.map((p) => '<div class="proj' + (current && current.id === p.id ? ' on' : '') + '" tabindex="0" role="button" data-id="' + esc(p.id) + '">' + esc(p.repo) + '</div>').join('') || '<div class="muted" style="padding:7px 9px">None yet</div>';
+  $('projects').querySelectorAll('.proj').forEach((el) => bindOpen(el));
+}
+
+// Cards are buttons for the keyboard too: Enter or Space opens them, as a click does.
+function bindOpen(el) {
+  el.onclick = () => openProject(el.dataset.id);
+  el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openProject(el.dataset.id); } };
 }
 
 function nodeHtml(p) {
   const st = p.status || 'queued';
   const label = { queued: 'Queued', running: 'Building', live: 'Live', failed: 'Failed' }[st] || st;
   const dom = p.url ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.url.replace(/^https?:\\/\\//, '')) + '</a>' : '<span class="muted">' + (st === 'failed' ? 'No link' : 'Link appears when live') + '</span>';
-  return '<div class="node' + (current && current.id === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '"><h3>' + esc(p.repo) + '</h3><div class="dom">' + dom + '</div><div style="margin-top:12px"><span class="pill ' + st + '"><span class="dot"></span>' + label + '</span></div></div>';
+  return '<div class="node' + (current && current.id === p.id ? ' on' : '') + '" tabindex="0" role="button" data-id="' + esc(p.id) + '"><h3>' + esc(p.repo) + '</h3><div class="dom">' + dom + '</div><div style="margin-top:12px"><span class="pill ' + st + '"><span class="dot"></span>' + label + '</span></div></div>';
 }
 
 function renderGrid() {
   const soon = '<div class="node soon"><h3>Database</h3><div class="dom">Coming soon</div></div><div class="node soon"><h3>Add service</h3><div class="dom">Coming soon</div></div>';
   const cards = projects.map((p) => (p.status ? nodeHtml(p) : '')).join('');
   $('grid').innerHTML = (cards ? cards : '<div class="empty">Paste a GitHub repo above. It becomes a service here, with a link once it is live.</div>') + (cards ? soon : '');
-  $('grid').querySelectorAll('.node[data-id]').forEach((el) => el.onclick = () => openProject(el.dataset.id));
+  $('grid').querySelectorAll('.node[data-id]').forEach((el) => bindOpen(el));
 }
 
 function renderSide() {
