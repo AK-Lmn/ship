@@ -8,7 +8,18 @@ export function slugFor(owner, repo) {
   return s.length >= 3 ? s : `${s}-site`.slice(0, 40);
 }
 
-export const slugOfHost = (hostname) => HOST.exec(String(hostname || '').toLowerCase())?.[1] || null;
+// The name for a new project. A slug already held by any other project is never reused: the public name routes to
+// the newest live deploy of every project with that slug, so sharing one would let a second deploy take over the first.
+export async function freeSlug(db, owner, repo, newSuffix) {
+  const base = slugFor(owner, repo);
+  for (let i = 0; i < 5; i++) {
+    const slug = i === 0 ? base : `${base.slice(0, 33).replace(/-+$/g, '')}-${newSuffix()}`;
+    if (!(await db.prepare('SELECT 1 AS taken FROM projects WHERE slug = ? LIMIT 1').bind(slug).first())) return slug;
+  }
+  throw new Error('no free public name');
+}
+
+export const slugOfHost =(hostname) => HOST.exec(String(hostname || '').toLowerCase())?.[1] || null;
 export const domainOf = (slug) => (slug ? `https://${slug}.${APP_HOST}` : null);
 
 const DROP = ['host', 'cf-connecting-ip', 'cf-ray', 'cf-visitor', 'cf-ipcountry', 'x-forwarded-for', 'x-forwarded-proto', 'x-real-ip'];

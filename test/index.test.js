@@ -111,3 +111,18 @@ describe('routes', () => {
     expect(await res.text()).toContain('Deploy');
   });
 });
+
+describe('public names', () => {
+  test('two people who add the same repo do not share a public name', async () => {
+    const env = env0();
+    const alice = await cookieFor('alice', env);
+    const bob = await cookieFor('bob', env);
+    const a = await (await handle(req('/api/projects', { repo: 'octo/hello' }, { cookie: alice }), env, {})).json();
+    const b = await (await handle(req('/api/projects', { repo: 'octo/hello' }, { cookie: bob }), env, {})).json();
+    const slugs = await env.DB.prepare('SELECT id, slug FROM projects').all();
+    const byId = Object.fromEntries(slugs.results.map((r) => [r.id, r.slug]));
+    expect(byId[a.id]).toBeDefined();
+    expect(byId[b.id]).not.toBe(byId[a.id]);
+    expect(byId[b.id]).toMatch(/^[a-z0-9-]{3,40}$/);
+  });
+});
