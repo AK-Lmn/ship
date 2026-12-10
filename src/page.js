@@ -21,11 +21,12 @@ aside h4{margin:4px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:upp
 .proj:hover,.proj.on{background:var(--card)}
 .canvas{flex:1;position:relative;overflow:auto;padding:28px;min-width:0}
 .bar{display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap}
-input{background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px 12px;min-width:260px;font:inherit}
+input,select{background:var(--card);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:9px 12px;min-width:260px;font:inherit}
 button{background:var(--btn);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 /* Touch targets are at least 40px tall (the Deploy button, project rows, panel tabs and the link on a card were 15-39px). */
 button,.proj,.tab,input{min-height:40px}
+select{min-height:40px;min-width:0}
 .dom a{display:inline-block;min-height:40px;line-height:40px}
 .status-line{color:var(--muted);min-height:20px;margin-bottom:14px}
 .grid{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
@@ -69,8 +70,11 @@ a{color:var(--accent)}
   <section class="canvas">
     <form class="bar" id="f">
       <input id="repo" aria-label="GitHub repository, owner/repo" placeholder="owner/repo, for example octo/hello" autocomplete="off" required>
+      <select id="target" aria-label="Where it runs"><option value="fleet">Fleet pod (flisk up)</option><option value="sevalla">Sevalla (your account)</option></select>
+      <input id="svkey" type="password" aria-label="Sevalla API key" placeholder="Sevalla API key (svl_...)" autocomplete="off" hidden>
       <button id="go">Deploy</button>
     </form>
+    <div class="muted" id="svnote" style="margin:-12px 0 14px;font-size:12.5px" hidden>Sevalla builds the repo with its own builder (a Dockerfile, or autodetect), not <code>flisk up</code>. The app must listen on <code>$PORT</code>. It runs on your Sevalla account (Frankfurt, S1, about $10 a month); deleting the project deletes the app there. Your key is stored sealed and never shown again. Not tried on a real Sevalla account yet.</div>
     <div class="status-line" id="msg"></div>
     <div class="grid" id="grid">
       <div class="empty" id="empty">Paste a GitHub repo above. It becomes a service here, with a link once it is live.</div>
@@ -145,8 +149,10 @@ function renderSide() {
     $('body').innerHTML = '<pre>' + esc(current.log || 'No log yet.') + '</pre>';
   } else {
     const url = current.url;
+    const direct = current.target === 'sevalla' && current.direct && current.direct !== url
+      ? '<p>On Sevalla</p><p><a href="' + esc(current.direct) + '" target="_blank" rel="noopener">' + esc(current.direct) + '</a></p>' : '';
     $('body').innerHTML = url
-      ? '<p>Public link</p><p><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a></p><p class="muted">Anyone with the link can open it.</p>'
+      ? '<p>Public link</p><p><a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(url) + '</a></p>' + direct + '<p class="muted">Anyone with the link can open it.</p>'
       : '<p class="muted">The link appears here once the site is live.</p>';
   }
 }
@@ -176,7 +182,7 @@ async function check(p) {
   const r = await res.json().catch(() => ({ error: 'unreadable answer' }));
   // Not signed in (or not this person's deploy): say so, instead of leaving the card at Queued with no message.
   if (r.error) { watching.delete(p.id); return msg(res.status === 401 ? 'Sign in again to see this deploy.' : 'This deploy is not on your account.'); }
-  p.status = r.status; p.url = r.domain || r.url || p.url; p.log = r.log;
+  p.status = r.status; p.url = r.domain || r.url || p.url; p.log = r.log; p.target = r.target || p.target; p.direct = r.url || p.direct;
   save(); renderGrid(); if (current && current.id === p.id) { current = p; renderSide(); }
   if (r.status !== 'live' && r.status !== 'failed') again();
   else { watching.delete(p.id); msg(r.status === 'live' ? 'Live.' : 'Deploy failed. See the logs.'); }
@@ -186,6 +192,7 @@ async function check(p) {
 fetch('/api/me').then((r) => (r.ok ? r.json() : null)).then((me) => {
   if (me && me.login) {
     msg('Signed in as ' + me.login + '.');
+    fetch('/api/keys').then((r) => (r.ok ? r.json() : {})).then((k) => { hasSevallaKey = !!k.sevalla; showTarget(); }).catch(() => {});
     $('crumb').textContent = 'New project';
     // Deploys that were still building when the page was left keep updating here.
     projects.filter((p) => p.deployId && p.status !== 'live' && p.status !== 'failed').forEach(poll);
@@ -198,15 +205,26 @@ $('f').onsubmit = async (e) => {
   e.preventDefault();
   if ($('go').type === 'button') return askSignIn();
   const repo = $('repo').value.trim();
-  $('go').disabled = true; msg('Creating project...');
-  const created = await post('/api/projects', { repo });
+  const target = $('target').value;
+  $('go').disabled = true;
+  if (target === 'sevalla' && !$('svkey').hidden) {
+    // Saved once per account, sealed on the server; the field is cleared and the key is never shown again.
+    msg('Saving your Sevalla key...');
+    const k = await fetch('/api/keys/sevalla', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: $('svkey').value.trim() }) })
+      .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }), () => ({ ok: false, status: 0, data: { error: 'Could not reach Ship.' } }));
+    $('svkey').value = '';
+    if (!k.ok) { $('go').disabled = false; if (k.status === 401) return askSignIn(); return msg(k.data.error || 'Could not save the Sevalla key.'); }
+    hasSevallaKey = true; showTarget();
+  }
+  msg('Creating project...');
+  const created = await post('/api/projects', { repo, target });
   if (!created.ok) {
     $('go').disabled = false;
     // The session ended while the page was open (or Enter was pressed while signed out): offer sign-in, not a bare error.
     if (created.status === 401) return askSignIn();
     return msg(created.data.error || 'Could not create the project.');
   }
-  const p = { id: created.data.id, repo: created.data.owner + '/' + created.data.repo, status: 'queued', log: '' };
+  const p = { id: created.data.id, repo: created.data.owner + '/' + created.data.repo, target: created.data.target, status: 'queued', log: '' };
   msg('Starting deploy...');
   const d = await post('/api/projects/' + p.id + '/deploy');
   $('go').disabled = false;
@@ -220,6 +238,16 @@ $('f').onsubmit = async (e) => {
   openProject(p.id);
   poll(p);
 };
+
+// Sevalla: the note is always shown with it; the key field only until a key is saved for this account.
+let hasSevallaKey = false;
+function showTarget() {
+  const sv = $('target').value === 'sevalla';
+  $('svnote').hidden = !sv;
+  $('svkey').hidden = !sv || hasSevallaKey;
+  $('svkey').required = sv && !hasSevallaKey;
+}
+$('target').onchange = showTarget;
 
 document.querySelectorAll('.tab[data-tab]').forEach((b) => b.onclick = () => { tab = b.dataset.tab; renderSide(); });
 $('close').onclick = () => { current = null; $('crumb').textContent = 'New project'; renderProjects(); renderGrid(); renderSide(); };

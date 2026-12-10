@@ -32,4 +32,4 @@ database_id = "0223447b-40fc-4f23-a0e5-3a39bda70cae"
 # Secrets (never committed), set with `bunx wrangler@4 secret put <NAME>`:
 #   FLEET_SERVICE_SECRET  same value as the matching service secret on fleet (32+ characters)
 #   SESSION_SECRET        signs the session cookie (32+ random characters, generated once)
-#   SECRETS_KEY           seals app secrets in D1 (32+ random characters, generated once; changing it makes saved secrets unreadable)
+#   SECRETS_KEY           seals app secrets and Sevalla API keys in D1 (32+ random characters, generated once; changing it makes saved secrets unreadable)

@@ -4,8 +4,12 @@ import { serveStatic, uploadRoute } from './static-site.js';
 import { PAGE } from './page.js';
 import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
-import { checkSecrets, saveSecrets, secretNames } from './secrets.js';
+import { PROVIDERS, checkSecrets, checkUserKey, hasUserKey, loadUserKey, saveSecrets, saveUserKey, secretNames } from './secrets.js';
 import { fleetClient } from './fleet.js';
+import { deleteSevallaApp } from './sevalla.js';
+
+// Where a project runs. 'fleet' (a Fleet pod running `flisk up`) is the default; 'sevalla' uses the owner's Sevalla account.
+const TARGETS = ['fleet', 'sevalla'];
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const page = (html, status = 200) => new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -61,27 +65,63 @@ export async function handle(request, env, opts = {}) {
     return login ? json({ login }) : json({ error: 'not signed in' }, 401);
   }
 
+  let m;
   if (method === 'POST' && path === '/api/projects') {
     const login = await readSession(env, request);
     if (!login) return json({ error: 'sign in first' }, 401);
     const body = await request.json().catch(() => ({}));
     const parsed = parseRepo(body?.repo);
     if (!parsed) return json({ error: 'repo must look like owner/name' }, 400);
+    const target = body?.target ?? 'fleet';
+    if (!TARGETS.includes(target)) return json({ error: `target must be one of: ${TARGETS.join(', ')}` }, 400);
+    if (target === 'sevalla' && !(await hasUserKey(env.DB, login, 'sevalla'))) return json({ error: 'save your Sevalla API key first' }, 400);
     const id = newId();
     const slug = await freeSlug(env.DB, parsed.owner, parsed.repo, () => newId().slice(0, 6));
-    await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, slug, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(id, parsed.owner, parsed.repo, login, slug, new Date().toISOString()).run();
-    return json({ id, ...parsed }, 201);
+    await env.DB.prepare('INSERT INTO projects (id, owner, repo, user_login, slug, created_at, target) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, parsed.owner, parsed.repo, login, slug, new Date().toISOString(), target).run();
+    return json({ id, ...parsed, target }, 201);
   }
 
-  let m = /^\/api\/projects\/([^/]+)\/deploy$/.exec(path);
+  // The signed-in person's own API keys for deploy targets. GET says which are saved; the key itself is never sent back.
+  if (method === 'GET' && path === '/api/keys') {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
+    return json(Object.fromEntries(await Promise.all(PROVIDERS.map(async (p) => [p, await hasUserKey(env.DB, login, p)]))));
+  }
+  m = /^\/api\/keys\/([a-z]+)$/.exec(path);
+  if (m && (method === 'PUT' || method === 'DELETE')) {
+    const login = await readSession(env, request);
+    if (!login) return json({ error: 'sign in first' }, 401);
+    if (!PROVIDERS.includes(m[1])) return json({ error: 'not found' }, 404);
+    if (method === 'DELETE') {
+      // Kept while a project still has an app there: ship needs the key to delete that app.
+      const inUse = await env.DB.prepare('SELECT 1 AS used FROM projects WHERE user_login = ? AND sevalla_app_id IS NOT NULL LIMIT 1').bind(login).first();
+      if (inUse) return json({ error: 'delete your Sevalla projects first; ship needs the key to delete their apps' }, 409);
+      await env.DB.prepare('DELETE FROM user_keys WHERE user_login = ? AND provider = ?').bind(login, m[1]).run();
+      return new Response(null, { status: 204 });
+    }
+    if (!env.SECRETS_KEY) return json({ error: 'secrets are not set up on this copy of Ship yet' }, 503);
+    const body = await request.json().catch(() => null);
+    const bad = checkUserKey(body?.key);
+    if (bad) return json({ error: bad }, 400);
+    await saveUserKey(env, login, m[1], body.key);
+    return json({ [m[1]]: true });
+  }
+
+  m = /^\/api\/projects\/([^/]+)\/deploy$/.exec(path);
   if (method === 'POST' && m) {
     const login = await readSession(env, request);
     if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
     // Only the person who created the project may deploy it.
-    const project = await env.DB.prepare('SELECT id, owner, repo, slug FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
+    const project = await env.DB.prepare('SELECT id, owner, repo, slug, target, sevalla_app_id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
     if (!project) return json({ error: 'not found' }, 404);
+    if (project.target === 'sevalla') {
+      if (!(await hasUserKey(env.DB, login, 'sevalla'))) return json({ error: 'save your Sevalla API key first' }, 400);
+      // Two first deploys at once would make two Sevalla apps.
+      const busy = await env.DB.prepare("SELECT 1 AS busy FROM deployments WHERE project_id = ? AND status IN ('queued', 'running') LIMIT 1").bind(project.id).first();
+      if (busy) return json({ error: 'a deploy is still running' }, 409);
+    }
     const deploymentId = newId();
     await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, new Date().toISOString()).run();
     const payload = { project, deploymentId, login };
@@ -97,7 +137,7 @@ export async function handle(request, env, opts = {}) {
     const login = await readSession(env, request);
     if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const project = await env.DB.prepare('SELECT id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
+    const project = await env.DB.prepare('SELECT id, sevalla_app_id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
     if (!project) return json({ error: 'not found' }, 404);
     const busy = await env.DB.prepare("SELECT 1 AS busy FROM deployments WHERE project_id = ? AND status IN ('queued', 'running') LIMIT 1").bind(project.id).first();
     if (busy) return json({ error: 'a deploy is still running; delete it after it finishes' }, 409);
@@ -106,6 +146,13 @@ export async function handle(request, env, opts = {}) {
     for (const { pod_id: podId } of pods.results || []) {
       const res = await stop(podId).catch(() => ({ status: 0 }));
       if (![200, 404, 410].includes(res.status)) return json({ error: 'could not stop a pod; the project was kept, try again' }, 502);
+    }
+    if (project.sevalla_app_id) {
+      // The app on the owner's Sevalla account goes too (it bills). Without the key it cannot, so the project is kept.
+      const key = env.SECRETS_KEY ? await loadUserKey(env, login, 'sevalla').catch(() => null) : null;
+      if (!key) return json({ error: 'save your Sevalla API key again so ship can delete the Sevalla app; the project was kept' }, 409);
+      const gone = await deleteSevallaApp(key, project.sevalla_app_id, opts.fetchImpl).then(() => true, () => false);
+      if (!gone) return json({ error: 'could not delete the Sevalla app; the project was kept, try again' }, 502);
     }
     await env.DB.prepare('DELETE FROM site_files WHERE deployment_id IN (SELECT id FROM deployments WHERE project_id = ?)').bind(project.id).run();
     await env.DB.prepare('DELETE FROM deployments WHERE project_id = ?').bind(project.id).run();
@@ -137,10 +184,10 @@ export async function handle(request, env, opts = {}) {
     const login = await readSession(env, request);
     if (!login) return json({ error: 'sign in first' }, 401);
     if (!ID.test(m[1])) return json({ error: 'not found' }, 404);
-    const d = await env.DB.prepare(`SELECT d.id, d.project_id, d.pod_id, d.status, d.url, d.log, p.slug FROM deployments d
+    const d = await env.DB.prepare(`SELECT d.id, d.project_id, d.pod_id, d.status, d.url, d.log, p.slug, p.target FROM deployments d
       JOIN projects p ON p.id = d.project_id WHERE d.id = ? AND p.user_login = ?`).bind(m[1], login).first();
     if (!d) return json({ error: 'not found' }, 404);
-    return json({ id: d.id, projectId: d.project_id, status: d.status, url: d.url, domain: d.status === 'live' ? domainOf(d.slug) : null, log: tail(d.log) });
+    return json({ id: d.id, projectId: d.project_id, target: d.target, status: d.status, url: d.url, domain: d.status === 'live' ? domainOf(d.slug) : null, log: tail(d.log) });
   }
 
   return json({ error: 'not found' }, 404);

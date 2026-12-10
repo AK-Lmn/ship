@@ -1,9 +1,11 @@
 // A deploy runs in a Durable Object, not in the request. A deploy takes minutes and Cloudflare stops a request's
 // background work soon after the response, so the job lives on its own object instead.
 // An alarm checks 15 minutes later: if the deploy is still open, the pod is stopped and the row marked failed.
+// A Sevalla deploy gives up on its own after about 13 minutes of waiting, before the alarm, and deletes a new app itself.
 import { deploy } from './deploy.js';
 import { fleetClient } from './fleet.js';
-import { loadSecrets } from './secrets.js';
+import { loadSecrets, loadUserKey } from './secrets.js';
+import { deploySevalla } from './sevalla.js';
 import { uploadToken } from './static-site.js';
 
 const CHECK_AFTER_MS = 15 * 60 * 1000;
@@ -26,6 +28,12 @@ export class DeployJob {
     try {
       // Opened here, inside the job, so secret values never sit in the job's stored payload.
       const secrets = this.env.SECRETS_KEY ? await loadSecrets(this.env, project.id) : {};
+      if (project.target === 'sevalla') {
+        // The person's own Sevalla key, opened here like the secrets. Without one deploySevalla records the error.
+        const key = this.env.SECRETS_KEY ? await loadUserKey(this.env, login, 'sevalla').catch(() => null) : null;
+        await deploySevalla(project, { db: this.env.DB, deploymentId, key, secrets });
+        return;
+      }
       const upload = this.env.SESSION_SECRET ? { origin: this.env.PUBLIC_ORIGIN || 'https://ship.flisk.si', token: await uploadToken(this.env, deploymentId) } : null;
       await deploy(project, { db: this.env.DB, fleet: fleetClient(this.env, login), deploymentId, secrets, upload });
     } catch {

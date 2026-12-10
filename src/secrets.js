@@ -73,6 +73,29 @@ export async function loadSecrets(env, projectId) {
   return out;
 }
 
+// A person's own API key for a deploy target (today only Sevalla). Sealed like app secrets, under a key derived for
+// `user:<login>` (never a project id, which is 16 hex), so it opens only for that person and provider. Never sent back.
+export const PROVIDERS = ['sevalla'];
+const userScope = (login) => `user:${login}`;
+export const checkUserKey = (value) =>
+  (typeof value !== 'string' || value.length < 8 || value.length > 512 || !/^[\x21-\x7e]+$/.test(value) ? 'send {"key": "<your API key>"} (8 to 512 characters, no spaces)' : null);
+
+export async function saveUserKey(env, login, provider, value, now = new Date().toISOString()) {
+  await env.DB.prepare(`INSERT INTO user_keys (user_login, provider, key_enc, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_login, provider) DO UPDATE SET key_enc = excluded.key_enc, updated_at = excluded.updated_at`)
+    .bind(login, provider, await seal(env, userScope(login), provider, value), now).run();
+}
+
+export async function hasUserKey(db, login, provider) {
+  return !!(await db.prepare('SELECT 1 AS ok FROM user_keys WHERE user_login = ? AND provider = ?').bind(login, provider).first());
+}
+
+// The opened key, or null when none is saved.
+export async function loadUserKey(env, login, provider) {
+  const row = await env.DB.prepare('SELECT key_enc FROM user_keys WHERE user_login = ? AND provider = ?').bind(login, provider).first();
+  return row ? open(env, userScope(login), provider, row.key_enc) : null;
+}
+
 // The file the pod sources before `flisk up`: `export NAME='value'`, single quotes escaped, so no value runs as shell.
 export const envFile = (secrets) => Object.entries(secrets)
   .filter(([name]) => NAME.test(name))
