@@ -56,10 +56,10 @@ a{color:var(--accent)}
 </style></head>
 <body>
 <header>
-  <span class="logo">Ship</span>
-  <span class="crumb">Projects / <b id="crumb">New project</b></span>
+  <a class="logo" href="/" style="color:inherit;text-decoration:none">Ship</a>
+  <span class="crumb"><a href="#projects" style="color:inherit;text-decoration:none">Projects</a> / <b id="crumb">New project</b></span>
   <span class="spacer"></span>
-  <span class="muted" style="font-size:12px">flisk.si</span>
+  <a class="muted" href="https://flisk.si" style="font-size:12px;text-decoration:none">flisk.si</a>
 </header>
 <div class="main">
   <aside>

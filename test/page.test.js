@@ -41,4 +41,9 @@ describe('the page', () => {
   test('the share tab makes no billing claim the code does not back', () => {
     expect(PAGE).not.toContain('billed to the provider account');
   });
+  test('header Ship, Projects, and flisk.si are keyboard-focusable links (#24)', () => {
+    expect(PAGE).toContain('<a class="logo" href="/"');
+    expect(PAGE).toContain('<a href="#projects"');
+    expect(PAGE).toContain('<a class="muted" href="https://flisk.si"');
+  });
 });
