@@ -15,6 +15,7 @@ const FAILED = ['failed', 'cancelled', 'skipped'];
 
 const list = (x) => (Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : []);
 export const appPath = (id) => `/applications/${encodeURIComponent(id)}`;
+const namesOf = (s) => { try { const a = JSON.parse(s || '[]'); return Array.isArray(a) ? a.filter((n) => typeof n === 'string') : []; } catch { return []; } };
 
 // One call style for every request: JSON in, JSON out, an error naming the status and Sevalla's message. The key only
 // ever goes in the Authorization header.
@@ -36,7 +37,9 @@ export function sevallaClient(key, fetchImpl = fetch) {
   };
 }
 
-// Deletes the Sevalla app. An app that is already gone (404) counts as deleted.
+// Deletes the Sevalla app. An app that is already gone (404) counts as deleted. That is safe because the saved key is
+// always one that reaches every app ship made (PUT /api/keys/sevalla checks a replacement key against each app), so a
+// 404 here means the app is gone, not that the key belongs to another account.
 export async function deleteSevallaApp(key, appId, fetchImpl = fetch) {
   try {
     await sevallaClient(key, fetchImpl)('DELETE', appPath(appId));
@@ -69,7 +72,9 @@ export async function deploySevalla(project, deps) {
     await log('target: Sevalla (built by Sevalla from a Dockerfile or autodetect, not flisk up; the app must listen on $PORT)');
     const sv = sevallaClient(key, fetchImpl);
 
-    let appId = project.sevalla_app_id || null;
+    // Read now, not from the request's snapshot: a deploy that ended in between may have made the app already.
+    const row = await db.prepare('SELECT sevalla_app_id, sevalla_env_names FROM projects WHERE id = ?').bind(project.id).first();
+    let appId = (row ? row.sevalla_app_id : project.sevalla_app_id) || null;
     if (!appId) {
       const clusters = list(await sv('GET', '/resources/clusters'));
       const cluster = clusters.find((c) => c.location === LOCATION) || clusters[0];
@@ -83,8 +88,10 @@ export async function deploySevalla(project, deps) {
       });
       if (!app?.id) throw fail('Sevalla returned no application id');
       appId = created = app.id;
-      // Stored at once, so a delete finds the app even if this job dies before it ends.
-      await db.prepare('UPDATE projects SET sevalla_app_id = ? WHERE id = ?').bind(appId, project.id).run();
+      // Stored at once, so a delete finds the app even if this job dies before it ends. Only into an empty slot: if
+      // another app got there first, this one is deleted (below) rather than left billing with no record.
+      const claim = await db.prepare('UPDATE projects SET sevalla_app_id = ?, sevalla_env_names = NULL WHERE id = ? AND sevalla_app_id IS NULL').bind(appId, project.id).run();
+      if (!claim?.meta?.changes) throw fail('this project already has a Sevalla app');
       await log(`Sevalla app ${appId} created`);
 
       const web = list(await sv('GET', `${appPath(appId)}/processes`)).find((p) => p.type === 'web');
@@ -99,17 +106,35 @@ export async function deploySevalla(project, deps) {
       await log(`reuse Sevalla app ${appId}`);
     }
 
+    // App secrets. ship remembers which names it set (sevalla_env_names), so a secret removed in ship is removed from
+    // the app too; env vars someone set on Sevalla themselves are left alone. Names only: values never reach the log.
     const names = Object.keys(secrets).sort();
-    if (names.length) {
-      // Names only: values never reach the log.
-      await log(`set app secrets on Sevalla: ${names.join(', ')}`);
+    const managed = created ? [] : namesOf(row?.sevalla_env_names);
+    const stale = managed.filter((n) => !names.includes(n));
+    if (names.length || stale.length) {
       const existing = created ? [] : list(await sv('GET', `${appPath(appId)}/env-vars`));
-      for (const name of names) {
-        const body = { key: name, value: secrets[name], is_runtime: true, is_buildtime: false, is_secret: true };
-        const have = existing.find((v) => v.key === name);
-        if (have?.id) await sv('PUT', `${appPath(appId)}/env-vars/${encodeURIComponent(have.id)}`, body);
-        else await sv('POST', `${appPath(appId)}/env-vars`, body);
+      const remember = (ns) => db.prepare('UPDATE projects SET sevalla_env_names = ? WHERE id = ? AND sevalla_app_id = ?')
+        .bind(ns.length ? JSON.stringify(ns) : null, project.id, appId).run();
+      // Recorded before they are set, so a half-done sync is cleaned up by the next deploy.
+      await remember([...new Set([...managed, ...names])].sort());
+      if (names.length) {
+        await log(`set app secrets on Sevalla: ${names.join(', ')}`);
+        for (const name of names) {
+          const body = { key: name, value: secrets[name], is_runtime: true, is_buildtime: false, is_secret: true };
+          const have = existing.find((v) => v.key === name);
+          if (have?.id) await sv('PUT', `${appPath(appId)}/env-vars/${encodeURIComponent(have.id)}`, body);
+          else await sv('POST', `${appPath(appId)}/env-vars`, body);
+        }
       }
+      if (stale.length) {
+        await log(`remove app secrets deleted in ship from Sevalla: ${stale.join(', ')}`);
+        for (const name of stale) {
+          const have = existing.find((v) => v.key === name);
+          if (!have?.id) continue;
+          await sv('DELETE', `${appPath(appId)}/env-vars/${encodeURIComponent(have.id)}`).catch((e) => { if (e?.status !== 404) throw e; });
+        }
+      }
+      await remember(names);
     }
 
     await log('start Sevalla deployment');
@@ -144,7 +169,7 @@ export async function deploySevalla(project, deps) {
     if (created) {
       try {
         await deleteSevallaApp(key, created, fetchImpl);
-        await db.prepare('UPDATE projects SET sevalla_app_id = NULL WHERE id = ? AND sevalla_app_id = ?').bind(project.id, created).run();
+        await db.prepare('UPDATE projects SET sevalla_app_id = NULL, sevalla_env_names = NULL WHERE id = ? AND sevalla_app_id = ?').bind(project.id, created).run();
         await log(`deleted Sevalla app ${created}`);
       } catch (d) {
         await log(`could not delete Sevalla app ${created}: ${hide(d?.message || d)}`).catch(() => {});

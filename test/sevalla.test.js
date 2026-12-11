@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { API, deploySevalla } from '../src/sevalla.js';
 import { handle } from '../src/index.js';
-import { loadUserKey } from '../src/secrets.js';
+import { loadUserKey, saveUserKey } from '../src/secrets.js';
 import { sessionCookie } from '../src/session.js';
 import { fakeD1 } from './d1.js';
 
@@ -20,6 +20,8 @@ function fakeSevalla({
   domains = [{ name: 'custom.example.com', type: 'CUSTOM' }, { name: 'hello-octo-x.sevalla.app', type: 'SYSTEM' }],
   deleteStatus = 200,
   createMessage = null,
+  appStatus = 200,
+  onCreate = null,
 } = {}) {
   const requests = [];
   const bodies = {};
@@ -31,7 +33,9 @@ function fakeSevalla({
     auth.push(headers.authorization);
     if (body) bodies[k] = [...(bodies[k] || []), JSON.parse(body)];
     if (method === 'GET' && url === `${API}/resources/clusters`) return Response.json(clusters);
+    if (method === 'GET' && url === APP) return appStatus === 200 ? Response.json({ id: 'app-1' }) : Response.json({ message: 'not found' }, { status: appStatus });
     if (method === 'POST' && url === `${API}/applications`) {
+      if (onCreate) await onCreate();
       return createMessage ? Response.json({ message: createMessage }, { status: 422 }) : Response.json({ id: 'app-1' }, { status: 201 });
     }
     if (method === 'GET' && url === `${APP}/processes`) return Response.json({ data: [{ id: 'p-web', type: 'web' }] });
@@ -40,6 +44,7 @@ function fakeSevalla({
     if (method === 'GET' && url === `${APP}/env-vars`) return Response.json({ data: envVars, total: envVars.length, offset: 0, limit: 100 });
     if (method === 'POST' && url === `${APP}/env-vars`) return Response.json({ id: 'env' }, { status: 201 });
     if (method === 'PUT' && url.startsWith(`${APP}/env-vars/`)) return Response.json({ id: 'env' });
+    if (method === 'DELETE' && url.startsWith(`${APP}/env-vars/`)) return Response.json({ message: 'deleted' });
     if (method === 'POST' && url === `${APP}/deployments`) {
       return deployStatus === 200 ? Response.json({ id: 'dep-1', status: 'waiting' }) : Response.json({ message: 'deploy rejected' }, { status: deployStatus });
     }
@@ -73,7 +78,8 @@ function setup(projectOver = {}) {
   if (project.sevalla_app_id) db.raw.run("UPDATE projects SET sevalla_app_id = ? WHERE id = 'p1'", [project.sevalla_app_id]);
   const row = () => db.raw.query("SELECT * FROM deployments WHERE id = 'd1'").get();
   const appId = () => db.raw.query("SELECT sevalla_app_id FROM projects WHERE id = 'p1'").get().sevalla_app_id;
-  return { db, project, row, appId };
+  const envNames = () => db.raw.query("SELECT sevalla_env_names FROM projects WHERE id = 'p1'").get().sevalla_env_names;
+  return { db, project, row, appId, envNames };
 }
 const secrets = { API_KEY: 'hunter2-value', DB_URL: 'postgres://u:pw-secret@h/db' };
 const run = (s, sv, extra = {}) => deploySevalla(s.project, { db: s.db, deploymentId: 'd1', key: KEY, secrets, fetchImpl: sv.fetchImpl, sleep: async () => {}, ...extra });
@@ -184,6 +190,50 @@ describe('deploySevalla', () => {
     expect(sv.requests).toEqual([]);
     expect(s.row().status).toBe('failed');
   });
+
+  test('the first deploy records which secret names ship set on the app', async () => {
+    const s = setup();
+    await run(s, fakeSevalla());
+    expect(JSON.parse(s.envNames())).toEqual(['API_KEY', 'DB_URL']);
+  });
+
+  test('a secret removed in ship is removed from the app on the next deploy; env vars set on Sevalla by hand stay', async () => {
+    const s = setup({ sevalla_app_id: 'app-1' });
+    s.db.raw.run(`UPDATE projects SET sevalla_env_names = '["API_KEY","DB_URL"]' WHERE id = 'p1'`);
+    const sv = fakeSevalla({ envVars: [{ id: 'ev-1', key: 'API_KEY' }, { id: 'ev-2', key: 'DB_URL' }, { id: 'ev-3', key: 'MINE' }] });
+    await run(s, sv, { secrets: { API_KEY: 'hunter2-value' } });
+    expect(sv.requests.slice(0, 3)).toEqual([`GET ${APP}/env-vars`, `PUT ${APP}/env-vars/ev-1`, `DELETE ${APP}/env-vars/ev-2`]);
+    expect(sv.requests).not.toContain(`DELETE ${APP}/env-vars/ev-3`);
+    expect(s.row().log).toContain('remove app secrets deleted in ship from Sevalla: DB_URL');
+    expect(JSON.parse(s.envNames())).toEqual(['API_KEY']);
+    expect(s.row().status).toBe('live');
+  });
+
+  test('removing the last secret removes it from the app too', async () => {
+    const s = setup({ sevalla_app_id: 'app-1' });
+    s.db.raw.run(`UPDATE projects SET sevalla_env_names = '["API_KEY"]' WHERE id = 'p1'`);
+    const sv = fakeSevalla({ envVars: [{ id: 'ev-1', key: 'API_KEY' }, { id: 'ev-3', key: 'MINE' }] });
+    await run(s, sv, { secrets: {} });
+    expect(sv.requests.slice(0, 3)).toEqual([`GET ${APP}/env-vars`, `DELETE ${APP}/env-vars/ev-1`, `POST ${APP}/deployments`]);
+    expect(s.envNames()).toBeNull();
+  });
+
+  test('the app id is read from the database, not the request snapshot, so a finished first deploy is reused', async () => {
+    const s = setup();
+    s.db.raw.run("UPDATE projects SET sevalla_app_id = 'app-1' WHERE id = 'p1'");
+    const sv = fakeSevalla();
+    await run(s, sv, { secrets: {} });
+    expect(sv.requests).not.toContain(`POST ${API}/applications`);
+    expect(s.row().log).toContain('reuse Sevalla app app-1');
+  });
+
+  test('if another app took the slot while this one was made, the new app is deleted, not orphaned', async () => {
+    const s = setup();
+    const sv = fakeSevalla({ onCreate: () => s.db.raw.run("UPDATE projects SET sevalla_app_id = 'app-0' WHERE id = 'p1'") });
+    await expect(run(s, sv)).rejects.toThrow('already has a Sevalla app');
+    expect(sv.requests).toEqual([`GET ${API}/resources/clusters`, `POST ${API}/applications`, `DELETE ${APP}`]);
+    expect(s.appId()).toBe('app-0');
+  });
 });
 
 // Routes: keys, the target on a project, ownership, delete.
@@ -237,6 +287,69 @@ describe('Sevalla keys', () => {
     expect((await handle(req('/api/keys/sevalla', null, { cookie, method: 'DELETE' }), env)).status).toBe(204);
     expect(env.DB.raw.query('SELECT COUNT(*) AS n FROM user_keys').get().n).toBe(0);
   });
+
+  const NEW = 'svl_rotated_key_456';
+  const withApp = async () => {
+    const env = env0();
+    const cookie = await cookieFor('octo');
+    await saveKey(env, cookie);
+    env.DB.raw.run("INSERT INTO projects (id, owner, repo, user_login, slug, created_at, target, sevalla_app_id) VALUES ('aaaaaaaaaaaaaaaa', 'octo', 'hello', 'octo', 'hello-octo', 'now', 'sevalla', 'app-1')");
+    return { env, cookie };
+  };
+  const put = (env, cookie, sv, key = NEW) => handle(req('/api/keys/sevalla', { key }, { cookie, method: 'PUT' }), env, { fetchImpl: sv.fetchImpl });
+
+  test('rotation: a new key that reaches every existing app (same account) is saved', async () => {
+    const { env, cookie } = await withApp();
+    const sv = fakeSevalla();
+    expect((await put(env, cookie, sv)).status).toBe(200);
+    expect(sv.requests).toEqual([`GET ${APP}`]);
+    expect(sv.auth).toEqual([`Bearer ${NEW}`]);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(NEW);
+  });
+
+  test('a key for another Sevalla account cannot replace one that still has apps; the old key is kept', async () => {
+    for (const appStatus of [404, 401, 403]) {
+      const { env, cookie } = await withApp();
+      const r = await put(env, cookie, fakeSevalla({ appStatus }));
+      expect(r.status).toBe(409);
+      expect(await r.text()).not.toContain(NEW);
+      expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(KEY);
+    }
+  });
+
+  test('when Sevalla cannot be asked, the new key is not saved (502)', async () => {
+    const { env, cookie } = await withApp();
+    expect((await put(env, cookie, fakeSevalla({ appStatus: 500 }))).status).toBe(502);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(KEY);
+  });
+
+  test('with no Sevalla apps any key is saved without calling Sevalla', async () => {
+    const env = env0();
+    const cookie = await cookieFor('octo');
+    await saveKey(env, cookie);
+    const sv = fakeSevalla({ appStatus: 404 });
+    expect((await put(env, cookie, sv)).status).toBe(200);
+    expect(sv.requests).toEqual([]);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(NEW);
+  });
+
+  test('a key cannot change while a Sevalla deploy is running (it may be making an app with the old key)', async () => {
+    const env = env0();
+    const cookie = await cookieFor('octo');
+    await saveKey(env, cookie);
+    env.DB.raw.run("INSERT INTO projects (id, owner, repo, user_login, slug, created_at, target) VALUES ('aaaaaaaaaaaaaaaa', 'octo', 'hello', 'octo', 'hello-octo', 'now', 'sevalla')");
+    env.DB.raw.run("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES ('1111111111111111', 'aaaaaaaaaaaaaaaa', 'running', '', 'now')");
+    expect((await put(env, cookie, fakeSevalla())).status).toBe(409);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(KEY);
+  });
+
+  test('saveUserKey refuses when an app exists that the key was not checked against', async () => {
+    const { env } = await withApp();
+    expect(await saveUserKey(env, 'octo', 'sevalla', NEW, { verifiedApps: [] })).toBe(false);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(KEY);
+    expect(await saveUserKey(env, 'octo', 'sevalla', NEW, { verifiedApps: ['app-1'] })).toBe(true);
+    expect(await loadUserKey(env, 'octo', 'sevalla')).toBe(NEW);
+  });
 });
 
 describe('Sevalla projects', () => {
@@ -287,6 +400,29 @@ describe('Sevalla projects', () => {
     const { id } = await (await handle(req('/api/projects', { repo: 'octo/hello', target: 'sevalla' }, { cookie }), env)).json();
     expect((await handle(req(`/api/projects/${id}/deploy`, {}, { cookie }), env, { startJob: async () => {} })).status).toBe(202);
     expect((await handle(req(`/api/projects/${id}/deploy`, {}, { cookie }), env, { startJob: async () => {} })).status).toBe(409);
+  });
+
+  test('two first deploys sent at the same time: one is admitted, the other refused, one job starts', async () => {
+    const env = env0();
+    const cookie = await cookieFor('octo');
+    await saveKey(env, cookie);
+    const { id } = await (await handle(req('/api/projects', { repo: 'octo/hello', target: 'sevalla' }, { cookie }), env)).json();
+    const started = [];
+    const startJob = async (p) => { started.push(p.deploymentId); };
+    // Hold both requests at the project lookup until both are there, so they reach the admission step together.
+    const db = env.DB;
+    let waiting = 0;
+    let release;
+    const together = new Promise((r) => { release = r; });
+    env.DB = { ...db, prepare: (sql) => {
+      const st = db.prepare(sql);
+      if (!/FROM projects WHERE id = \? AND user_login/.test(sql)) return st;
+      return { bind: (...a) => { const b = st.bind(...a); return { ...b, first: async () => { if (++waiting === 2) release(); await together; return b.first(); } }; } };
+    } };
+    const both = await Promise.all([0, 1].map(() => handle(req(`/api/projects/${id}/deploy`, {}, { cookie }), env, { startJob })));
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    expect(started.length).toBe(1);
+    expect(db.raw.query('SELECT COUNT(*) AS n FROM deployments WHERE project_id = ?').get(id).n).toBe(1);
   });
 });
 

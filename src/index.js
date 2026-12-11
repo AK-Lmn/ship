@@ -6,7 +6,7 @@ import { verifyLoginToken } from './login-token.js';
 import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from './session.js';
 import { PROVIDERS, checkSecrets, checkUserKey, hasUserKey, loadUserKey, saveSecrets, saveUserKey, secretNames } from './secrets.js';
 import { fleetClient } from './fleet.js';
-import { deleteSevallaApp } from './sevalla.js';
+import { appPath, deleteSevallaApp, sevallaClient } from './sevalla.js';
 
 // Where a project runs. 'fleet' (a Fleet pod running `flisk up`) is the default; 'sevalla' uses the owner's Sevalla account.
 const TARGETS = ['fleet', 'sevalla'];
@@ -104,7 +104,19 @@ export async function handle(request, env, opts = {}) {
     const body = await request.json().catch(() => null);
     const bad = checkUserKey(body?.key);
     if (bad) return json({ error: bad }, 400);
-    await saveUserKey(env, login, m[1], body.key);
+    // A new key must reach every Sevalla app ship already made with the old one, or ship could no longer delete them
+    // (they bill). A new key for the same account (rotation) passes; a key for another account is refused.
+    const { results: apps = [] } = await env.DB.prepare('SELECT sevalla_app_id AS app FROM projects WHERE user_login = ? AND sevalla_app_id IS NOT NULL').bind(login).all();
+    const sv = sevallaClient(body.key, opts.fetchImpl);
+    for (const { app } of apps) {
+      const err = await sv('GET', appPath(app)).then(() => null, (e) => e);
+      if (!err) continue;
+      if ([401, 403, 404].includes(err.status)) return json({ error: 'this key cannot reach your existing Sevalla apps; use a key for the same Sevalla account, or delete those projects first' }, 409);
+      return json({ error: 'could not check the key with Sevalla; it was not saved, try again' }, 502);
+    }
+    if (!(await saveUserKey(env, login, m[1], body.key, { verifiedApps: apps.map((a) => a.app) }))) {
+      return json({ error: 'a Sevalla deploy is running or a new app was just made; try again when it finishes' }, 409);
+    }
     return json({ [m[1]]: true });
   }
 
@@ -116,14 +128,19 @@ export async function handle(request, env, opts = {}) {
     // Only the person who created the project may deploy it.
     const project = await env.DB.prepare('SELECT id, owner, repo, slug, target, sevalla_app_id FROM projects WHERE id = ? AND user_login = ?').bind(m[1], login).first();
     if (!project) return json({ error: 'not found' }, 404);
+    const deploymentId = newId();
+    const now = new Date().toISOString();
     if (project.target === 'sevalla') {
       if (!(await hasUserKey(env.DB, login, 'sevalla'))) return json({ error: 'save your Sevalla API key first' }, 400);
-      // Two first deploys at once would make two Sevalla apps.
-      const busy = await env.DB.prepare("SELECT 1 AS busy FROM deployments WHERE project_id = ? AND status IN ('queued', 'running') LIMIT 1").bind(project.id).first();
-      if (busy) return json({ error: 'a deploy is still running' }, 409);
+      // Two first deploys at once would make two Sevalla apps. The check and the insert are one statement, so two
+      // requests cannot both pass it; the one that inserted nothing is refused.
+      const admitted = await env.DB.prepare(`INSERT INTO deployments (id, project_id, status, log, created_at)
+        SELECT ?, ?, 'queued', '', ? WHERE NOT EXISTS (SELECT 1 FROM deployments WHERE project_id = ? AND status IN ('queued', 'running'))`)
+        .bind(deploymentId, project.id, now, project.id).run();
+      if (!admitted?.meta?.changes) return json({ error: 'a deploy is still running' }, 409);
+    } else {
+      await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, now).run();
     }
-    const deploymentId = newId();
-    await env.DB.prepare("INSERT INTO deployments (id, project_id, status, log, created_at) VALUES (?, ?, 'queued', '', ?)").bind(deploymentId, project.id, new Date().toISOString()).run();
     const payload = { project, deploymentId, login };
     if (opts.startJob) await opts.startJob(payload);
     else await env.DEPLOY_JOB.get(env.DEPLOY_JOB.idFromName(deploymentId)).fetch('https://job/start', { method: 'POST', body: JSON.stringify(payload) });

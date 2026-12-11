@@ -10,7 +10,8 @@ export function fakeD1() {
     bind: (...a) => stmt(sql, conv(a)),
     first: async () => raw.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: raw.prepare(sql).all(...args) }),
-    run: async () => { raw.prepare(sql).run(...args); return { success: true }; },
+    // meta.changes like D1, so a conditional INSERT/UPDATE can be checked.
+    run: async () => ({ success: true, meta: { changes: raw.prepare(sql).run(...args).changes } }),
   });
   return { raw, prepare: (sql) => stmt(sql), batch: async (list) => Promise.all(list.map((s) => s.run())) };
 }

@@ -43,9 +43,9 @@ A project can run on [Sevalla](https://sevalla.com) (Kinsta's PaaS) instead of a
 
 How it works:
 
-- `PUT /api/keys/sevalla` with `{"key": "svl_..."}` saves your Sevalla API key. It is sealed with AES-GCM under `SECRETS_KEY` (per person) and is never sent back or logged. `GET /api/keys` says only whether one is saved. `DELETE /api/keys/sevalla` removes it, refused while a project still has a Sevalla app (ship needs the key to delete it).
+- `PUT /api/keys/sevalla` with `{"key": "svl_..."}` saves your Sevalla API key. It is sealed with AES-GCM under `SECRETS_KEY` (per person) and is never sent back or logged. `GET /api/keys` says only whether one is saved. `DELETE /api/keys/sevalla` removes it, refused while a project still has a Sevalla app (ship needs the key to delete it). While you have Sevalla apps, a new key is saved only if it can reach each of them (`GET /applications/{id}`): a new key for the same account (rotation) works, a key for another account is refused (409), and so is any change while a Sevalla deploy is running.
 - `POST /api/projects` with `{"repo": "owner/name", "target": "sevalla"}` (needs a saved key).
-- The first deploy creates the app, sets the project's secrets as Sevalla secret runtime env vars, starts a deployment, waits for the build (up to about 13 minutes) and shows the `*.sevalla.app` address; `<slug>.app.flisk.si` forwards to it too. A failed first deploy deletes the new app. Later deploys reuse the app, update or add the secrets (a secret removed in ship stays on Sevalla), and deploy again.
+- The first deploy creates the app, sets the project's secrets as Sevalla secret runtime env vars, starts a deployment, waits for the build (up to about 13 minutes) and shows the `*.sevalla.app` address; `<slug>.app.flisk.si` forwards to it too. A failed first deploy deletes the new app. Later deploys reuse the app, update or add the secrets, remove the ones you deleted in ship (env vars you set on Sevalla yourself are left alone), and deploy again. Only one deploy per Sevalla project runs at a time; a second one gets 409.
 - Deleting the project deletes the Sevalla app first; if that fails, or the key is gone, the project is kept so it can be retried.
 
 Setup, once: `bunx wrangler@4 d1 execute flisk-ship --remote --file migrations/0005_sevalla_target.sql` (`SECRETS_KEY` must be set).
