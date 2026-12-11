@@ -103,6 +103,15 @@ describe('routes', () => {
     const cookie = await cookieFor('octo', env);
     expect((await handle(req('/api/projects', { repo: 'a/b;ls' }, { cookie }), env, {})).status).toBe(400);
     expect((await handle(req('/api/deployments/x', null, { cookie }), env, {})).status).toBe(404);
+    expect(parseRepo('https://github.com/octo/hello')).toEqual({ owner: 'octo', repo: 'hello' });
+    expect(parseRepo('https://github.com/octo/hello/')).toEqual({ owner: 'octo', repo: 'hello' });
+    expect((await handle(req('/api/projects', { repo: 'not-a-repo' }), env, {})).status).toBe(400);
+    const empty = await handle(req('/api/projects', { repo: '' }), env, {});
+    expect(empty.status).toBe(400);
+    expect((await empty.json()).error).toBe('Enter a GitHub repository, like owner/repo.');
+    const unauth = await handle(req('/api/projects', { repo: 'octo/hello' }), env, {});
+    expect(unauth.status).toBe(401);
+    expect((await unauth.json()).error).toBe('Sign in first.');
   });
 
   test('serves the page', async () => {
