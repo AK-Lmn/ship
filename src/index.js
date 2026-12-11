@@ -7,8 +7,23 @@ import { COOKIE, STATE_COOKIE, clearCookie, readSession, sessionCookie } from '.
 import { checkSecrets, saveSecrets, secretNames } from './secrets.js';
 import { fleetClient } from './fleet.js';
 
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const page = (html, status = 200) => new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+const SECURITY_HEADERS = {
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-content-type-options': 'nosniff',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
+const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+const PAGE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'content-type': 'application/json', 'content-security-policy': API_CSP, ...SECURITY_HEADERS },
+});
+const page = (html, status = 200) => new Response(html, {
+  status,
+  headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': PAGE_CSP, ...SECURITY_HEADERS },
+});
 const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const ID = /^[0-9a-f]{16}$/;
 const tail = (log, n = 30) => String(log || '').split('\n').filter(Boolean).slice(-n).join('\n');

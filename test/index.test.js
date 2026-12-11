@@ -126,3 +126,17 @@ describe('public names', () => {
     expect(byId[b.id]).toMatch(/^[a-z0-9-]{3,40}$/);
   });
 });
+
+describe('security headers (#21)', () => {
+  test('sends baseline security headers on / and /api/*', async () => {
+    const env = env0();
+    for (const path of ['/', '/api/me']) {
+      const res = await handle(req(path), env, {});
+      expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+      expect(res.headers.get('strict-transport-security')).toContain('max-age=');
+      expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(res.headers.get('permissions-policy')).toBeTruthy();
+    }
+  });
+});
